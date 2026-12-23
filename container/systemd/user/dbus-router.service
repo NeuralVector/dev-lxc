@@ -1,0 +1,14 @@
+[Unit]
+Description=Dual-Bus D-Bus Session Router for LXC
+After=dbus-broker.service dbus.socket
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/rm -f %t/lxc-router
+ExecStart=/usr/local/bin/dbus-router
+ExecStopPost=/usr/bin/rm -f %t/lxc-router
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Unfiltered D-Bus Session Proxy for LXC
+Requires=dbus.socket
+After=dbus.socket graphical-session.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/rm -f %t/lxc-bus
+ExecStart=/usr/bin/xdg-dbus-proxy ${DBUS_SESSION_BUS_ADDRESS} %t/lxc-bus
+ExecStopPost=/usr/bin/rm -f %t/lxc-bus
+Restart=on-failure
+RestartSec=1s
+PassEnvironment=DBUS_SESSION_BUS_ADDRESS
+
+[Install]
+WantedBy=graphical-session.target

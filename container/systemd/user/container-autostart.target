@@ -1,0 +1,3 @@
+[Unit]
+Description=Container XDG Desktop Autostart Target
+Wants=xdg-desktop-autostart.target

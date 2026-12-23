@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if command -v pkexec >/dev/null 2>&1; then
+    ELEVATE=(pkexec)
+elif command -v sudo >/dev/null 2>&1; then
+    ELEVATE=(sudo)
+else
+    echo "Error: neither pkexec nor sudo found." >&2; exit 1
+fi
+
+CONTAINER="${1:?usage: lxc-run <container> [command...]}"
+shift
+[ $# -eq 0 ] && set -- bash
+
+HOST_UID="$(id -u)"
+XAUTH="${XAUTHORITY:+/host${XAUTHORITY}}"
+
+exec "${ELEVATE[@]}" bash -euo pipefail -c '
+    CONTAINER="$1" HOST_UID="$2" DISP="$3" WDISP="$4" XTYPE="$5" XDESK="$6" XAUTH="$7"
+    shift 7
+
+    lxc-info -n "$CONTAINER" -s | grep -q "RUNNING" || lxc-start -n "$CONTAINER"
+    cuser=$(lxc-attach -n "$CONTAINER" -- getent passwd "$HOST_UID" | cut -d: -f1)
+
+    env_args=(
+        "DISPLAY=$DISP"
+        "WAYLAND_DISPLAY=$WDISP"
+        "XDG_SESSION_TYPE=$XTYPE"
+        "XDG_CURRENT_DESKTOP=$XDESK"
+    )
+    [ -n "$XAUTH" ] && env_args+=("XAUTHORITY=$XAUTH")
+
+    exec lxc-attach -n "$CONTAINER" -- \
+        env "${env_args[@]}" \
+        sudo --preserve-env=DISPLAY,WAYLAND_DISPLAY,XAUTHORITY,XDG_SESSION_TYPE,XDG_CURRENT_DESKTOP \
+        -i -u "$cuser" "$@"
+' _ "$CONTAINER" "$HOST_UID" "${DISPLAY:-:0}" "${WAYLAND_DISPLAY:-}" \
+    "${XDG_SESSION_TYPE:-wayland}" "${XDG_CURRENT_DESKTOP:-}" "$XAUTH" "$@"

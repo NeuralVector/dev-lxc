@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ "$(id -u)" -ne 0 ] || { echo "Error: run ./uninstall.sh as your normal user, not root/sudo." >&2; exit 1; }
+
+if command -v pkexec >/dev/null 2>&1; then
+    ELEVATE=(pkexec)
+elif command -v sudo >/dev/null 2>&1; then
+    ELEVATE=(sudo)
+else
+    echo "Error: neither pkexec nor sudo found." >&2; exit 1
+fi
+
+CONTAINER="${CONTAINER:-}"
+KEEP_IMAGE=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --keep-image) KEEP_IMAGE=1 ;;
+        -n|--name)    CONTAINER="${2:?missing container name}"; shift ;;
+        -h|--help)    echo "Usage: ./uninstall.sh [-n|--name <container>] [--keep-image]"; exit 0 ;;
+        *)            echo "Unknown option: $1" >&2; exit 1 ;;
+    esac
+    shift
+done
+
+# List installed containers
+mapfile -t containers < <(find /var/lib/lxc -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort)
+if [ "${#containers[@]}" -gt 0 ]; then
+    echo "Installed containers: ${containers[*]}"
+else
+    echo "Installed containers: (none)"
+fi
+
+if [ -z "$CONTAINER" ]; then
+    default_container="${containers[0]:-work}"
+    read -rp "Container to delete [$default_container]: " input_container
+    CONTAINER="${input_container:-$default_container}"
+fi
+
+echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
+"${ELEVATE[@]}" bash -euo pipefail -c '
+    CONTAINER="$1" KEEP_IMAGE="$2"
+    if lxc-info -n "$CONTAINER" >/dev/null 2>&1; then
+        lxc-stop -n "$CONTAINER" -k >/dev/null 2>&1 || true
+        lxc-destroy -n "$CONTAINER"
+        echo "    Deleted container '\''$CONTAINER'\''."
+    else
+        echo "    Container '\''$CONTAINER'\'' not found, skipping."
+    fi
+    if [ "$KEEP_IMAGE" -eq 1 ]; then
+        echo "    Keeping cached image in /var/cache/lxc/download."
+    else
+        rm -rf /var/cache/lxc/download
+        echo "    Removed cached image in /var/cache/lxc/download."
+    fi
+' _ "$CONTAINER" "$KEEP_IMAGE"
+
+echo "2/2 Removing host D-Bus proxy service and lxc-run..."
+systemctl --user disable --now lxc-dbus-proxy.service >/dev/null 2>&1 || true
+rm -f "$HOME/.config/systemd/user/lxc-dbus-proxy.service"
+systemctl --user daemon-reload
+rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-bus"
+rm -f "$HOME/.local/bin/lxc-run"
+
+echo "Done."

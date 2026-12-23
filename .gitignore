@@ -1,0 +1,7 @@
+# Compiled binaries
+dbus-router/dbus-router
+
+# Temporary / editor files
+*.tmp
+*.swp
+*~
