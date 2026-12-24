@@ -22,7 +22,7 @@ usage() {
 Usage: ./install.sh [options]
 
 Options:
-  -r, --release <ver>  Fedora Toolbox release tag (default: host VERSION_ID or latest)
+  -r, --release <ver>  Fedora release tag (default: host VERSION_ID or latest)
   -h, --help           Show this help
 EOF
 }
@@ -151,7 +151,7 @@ install -Dm755 "$SCRIPT_DIR/host/lxc-run" "$HOME/.local/bin/lxc-run"
 systemctl --user daemon-reload
 systemctl --user enable --now lxc-dbus-proxy.service
 
-echo "4/4 Elevating once (${ELEVATE[0]}) to create and provision '$CONTAINER' (fedora-toolbox:$RELEASE)..."
+echo "4/4 Elevating once (${ELEVATE[0]}) to create and provision '$CONTAINER' (fedora:$RELEASE)..."
 printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
     SCRIPT_DIR="$1" CONTAINER="$2" CUSER="$3" HOST_UID="$4" HOST_GID="$5"
     TMP_BASE_CONF="$6" TMP_WORK_CONF="$7" ROUTER_BIN="$8" ROOTFS_TAR="$9"
