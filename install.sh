@@ -21,6 +21,8 @@ REQUIRED_FILES=(
     "host/lxc-run"
     "container/tmpfiles.d/host-links.conf"
     "container/profile.d/99-host-session.sh"
+    "container/bin/host-exec"
+    "container/bash-completion/host-exec"
     "container/systemd/user/dbus-router.service"
     "container/systemd/user/container-autostart.target"
     "dbus-router/dbus-router.cpp"
@@ -114,14 +116,19 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         "$ROOTFS/etc/tmpfiles.d/host-links.conf"
     install -Dm755 "$SCRIPT_DIR/container/profile.d/99-host-session.sh" \
         "$ROOTFS/etc/profile.d/99-host-session.sh"
+    install -Dm755 "$SCRIPT_DIR/container/bin/host-exec" \
+        "$ROOTFS/usr/local/bin/host-exec"
+    install -Dm644 "$SCRIPT_DIR/container/bash-completion/host-exec" \
+        "$ROOTFS/usr/share/bash-completion/completions/host-exec"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-router.service" \
         "$ROOTFS/etc/systemd/user/dbus-router.service"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/container-autostart.target" \
         "$ROOTFS/etc/systemd/user/container-autostart.target"
 
-    # Enable dbus-router.service globally for container user sessions
-    mkdir -p "$ROOTFS/etc/systemd/user/default.target.wants"
+    # Enable dbus-router.service globally and enable user lingering offline
+    mkdir -p "$ROOTFS/etc/systemd/user/default.target.wants" "$ROOTFS/var/lib/systemd/linger"
     ln -sfn ../dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-router.service"
+    touch "$ROOTFS/var/lib/systemd/linger/$CUSER"
 
     # Install dbus-router binary (or source for in-container build fallback)
     if [ -n "$ROUTER_BIN" ] && [ -f "$ROUTER_BIN" ]; then
@@ -138,7 +145,9 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         systemd-udevd-control.socket \
         systemd-tmpfiles-clean.timer \
         systemd-sysctl.service \
-        systemd-resolved.service; do
+        systemd-resolved.service \
+        NetworkManager.service \
+        firewalld.service; do
         ln -sfn /dev/null "$ROOTFS/etc/systemd/system/$unit"
     done
 
@@ -152,6 +161,11 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
     done
 
     lxc-start -n "$CONTAINER" </dev/null
+
+    if lxc-attach -n "$CONTAINER" -- command -v dnf >/dev/null 2>&1; then
+        echo "    Installing flatpak-spawn and bash-completion inside container..."
+        lxc-attach -n "$CONTAINER" -- dnf install -y flatpak-spawn bash-completion </dev/null || true
+    fi
 
     if [ ! -x "$ROOTFS/usr/local/bin/dbus-router" ]; then
         if lxc-attach -n "$CONTAINER" -- command -v g++ >/dev/null 2>&1; then

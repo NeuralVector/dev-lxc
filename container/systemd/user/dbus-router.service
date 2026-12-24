@@ -1,5 +1,6 @@
 [Unit]
 Description=Dual-Bus D-Bus Session Router for LXC
+Wants=dbus.socket
 After=dbus-broker.service dbus.socket
 
 [Service]

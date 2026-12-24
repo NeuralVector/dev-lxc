@@ -1,0 +1,48 @@
+# On-demand bash-completion 2.x script for host-exec
+# Install to /usr/share/bash-completion/completions/host-exec
+_host_exec() {
+    local cur="${COMP_WORDS[COMP_CWORD]}"
+
+    # Word 1: complete executable names available on the host
+    if [ "$COMP_CWORD" -eq 1 ]; then
+        local cmds
+        cmds=$(host-exec bash -c 'compgen -c -- "$1" | sort -u' _ "$cur" 2>/dev/null)
+        mapfile -t COMPREPLY <<< "$cmds"
+        return 0
+    fi
+
+    # Word 2+: shift off "host-exec" and run the host's bash-completion
+    local cmd="${COMP_WORDS[1]}"
+    local host_words=("${COMP_WORDS[@]:1}")
+    local host_cword=$((COMP_CWORD - 1))
+    local host_line="${host_words[*]}"
+    local host_point=${#host_line}
+
+    local out
+    out=$(host-exec bash -s -- "$cmd" "$host_cword" "$host_point" "${host_words[@]}" 2>/dev/null <<'EOF'
+cmd="$1"; cword="$2"; point="$3"; shift 3
+[ -r /usr/share/bash-completion/bash_completion ] && source /usr/share/bash-completion/bash_completion
+_completion_loader "$cmd" 2>/dev/null || true
+
+COMP_WORDS=("$@")
+COMP_CWORD="$cword"
+COMP_LINE="${COMP_WORDS[*]}"
+COMP_POINT="$point"
+COMPREPLY=()
+
+spec=$(complete -p "$cmd" 2>/dev/null) || exit 0
+if [[ "$spec" =~ -F[[:space:]]+([^[:space:]]+) ]]; then
+    func="${BASH_REMATCH[1]}"
+    "$func" "$cmd" "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}" 2>/dev/null || true
+fi
+printf '%s\n' "${COMPREPLY[@]}"
+EOF
+    )
+
+    mapfile -t COMPREPLY <<< "$out"
+    if [ "${#COMPREPLY[@]}" -eq 1 ] && [ -z "${COMPREPLY[0]}" ]; then
+        COMPREPLY=()
+    fi
+}
+
+complete -F _host_exec host-exec
