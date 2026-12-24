@@ -11,10 +11,35 @@ else
     echo "Error: neither pkexec nor sudo found." >&2; exit 1
 fi
 
+command -v podman >/dev/null 2>&1 || { echo "Error: podman is required to build the rootfs image." >&2; exit 1; }
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+RELEASE="${RELEASE:-}"
+
+usage() {
+    cat <<'EOF'
+Usage: ./install.sh [options]
+
+Options:
+  -r, --release <ver>  Fedora Toolbox release tag (default: host VERSION_ID or latest)
+  -h, --help           Show this help
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -r|--release) RELEASE="${2:?missing release}"; shift ;;
+        -h|--help)    usage; exit 0 ;;
+        *)            echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+    esac
+    shift
+done
 
 # Validate required source files before prompting or elevating
 REQUIRED_FILES=(
+    "Containerfile"
+    "lxc/config.tmpl"
     "lxc/work.conf.tmpl"
     "lxc/autodev-hook.sh"
     "host/lxc-dbus-proxy.service"
@@ -27,18 +52,29 @@ REQUIRED_FILES=(
     "container/systemd/user/container-autostart.target"
     "dbus-router/dbus-router.cpp"
 )
+
 for rel in "${REQUIRED_FILES[@]}"; do
     [ -f "$SCRIPT_DIR/$rel" ] || { echo "Error: missing required file '$rel'." >&2; exit 1; }
 done
 
-DISTRO="${DISTRO:-fedora}"
-ARCH="${ARCH:-amd64}"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 HOST_MNT="$([ -d /var/mnt ] && echo /var/mnt || echo /mnt)"
 HOST_MNT_REL="${HOST_MNT#/}"
 
-# Prompt for container name and username (with defaults)
+case "$(uname -m)" in
+    x86_64)  LXC_ARCH="linux64" ;;
+    aarch64) LXC_ARCH="aarch64" ;;
+    *)       LXC_ARCH="$(uname -m)" ;;
+esac
+
+if [ -z "$RELEASE" ]; then
+    if [ -r /etc/os-release ]; then
+        RELEASE="$(awk -F= '$1=="VERSION_ID"{gsub(/"/,"",$2); print $2}' /etc/os-release)"
+    fi
+    RELEASE="${RELEASE:-latest}"
+fi
+
 default_container="${CONTAINER:-work}"
 read -rp "Container name [$default_container]: " input_container
 CONTAINER="${input_container:-$default_container}"
@@ -55,25 +91,28 @@ while true; do
     echo "Passwords empty or do not match, try again." >&2
 done
 
-if [ -z "${RELEASE:-}" ]; then
-    echo "Resolving latest $DISTRO release..."
-    RELEASE=$(curl -fsSL https://images.linuxcontainers.org/meta/1.0/index-system \
-        | awk -F';' -v d="$DISTRO" -v a="$ARCH" '$1==d && $3==a && $4=="default" {print $2}' \
-        | sort -V | tail -n1)
-    [ -n "$RELEASE" ] || { echo "Error: failed to resolve latest $DISTRO release" >&2; exit 1; }
-fi
-
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+EXPORT_CID=""
+cleanup() {
+    [ -n "$EXPORT_CID" ] && podman rm -f "$EXPORT_CID" >/dev/null 2>&1 || true
+    rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
 
-# Prepare rendered work.conf (strip AppArmor line if host lacks AppArmor)
-TMP_CONF="$TMP_DIR/work.conf"
+# Prepare rendered LXC configs (strip AppArmor line if host lacks AppArmor)
+TMP_BASE_CONF="$TMP_DIR/config"
+sed \
+    -e "s|__CONTAINER__|${CONTAINER}|g" \
+    -e "s|__LXC_ARCH__|${LXC_ARCH}|g" \
+    "$SCRIPT_DIR/lxc/config.tmpl" > "$TMP_BASE_CONF"
+
+TMP_WORK_CONF="$TMP_DIR/work.conf"
 sed \
     -e "s|__CONTAINER__|${CONTAINER}|g" \
     -e "s|__HOST_MNT__|${HOST_MNT}|g" \
     -e "s|__HOST_MNT_REL__|${HOST_MNT_REL}|g" \
-    "$SCRIPT_DIR/lxc/work.conf.tmpl" > "$TMP_CONF"
-[ -d /sys/kernel/security/apparmor ] || sed -i '/^lxc\.apparmor\.profile/d' "$TMP_CONF"
+    "$SCRIPT_DIR/lxc/work.conf.tmpl" > "$TMP_WORK_CONF"
+[ -d /sys/kernel/security/apparmor ] || sed -i '/^lxc\.apparmor\.profile/d' "$TMP_WORK_CONF"
 
 # Build dbus-router on the host when g++ is available, or reuse a prebuilt binary
 ROUTER_BIN=""
@@ -86,25 +125,55 @@ elif [ -x "$SCRIPT_DIR/dbus-router/dbus-router" ]; then
     ROUTER_BIN="$SCRIPT_DIR/dbus-router/dbus-router"
 fi
 
-echo "1/3 Installing host D-Bus proxy service and lxc-run..."
+IMAGE_TAG="localhost/dev-lxc:fedora-${RELEASE}"
+echo "1/4 Building rootfs image ($IMAGE_TAG)..."
+podman build \
+    --build-arg "RELEASE=${RELEASE}" \
+    -t "$IMAGE_TAG" \
+    -f "$SCRIPT_DIR/Containerfile" \
+    "$SCRIPT_DIR"
+
+echo "2/4 Exporting rootfs archive..."
+EXPORT_CID="$(podman create "$IMAGE_TAG" /bin/true)"
+if command -v zstd >/dev/null 2>&1; then
+    ROOTFS_TAR="$TMP_DIR/rootfs.tar.zst"
+    podman export "$EXPORT_CID" | zstd -1 -T0 -q -o "$ROOTFS_TAR"
+else
+    ROOTFS_TAR="$TMP_DIR/rootfs.tar.gz"
+    podman export "$EXPORT_CID" | gzip -1 > "$ROOTFS_TAR"
+fi
+podman rm -f "$EXPORT_CID" >/dev/null
+EXPORT_CID=""
+
+echo "3/4 Installing host D-Bus proxy service and lxc-run..."
 install -Dm644 "$SCRIPT_DIR/host/lxc-dbus-proxy.service" "$HOME/.config/systemd/user/lxc-dbus-proxy.service"
 install -Dm755 "$SCRIPT_DIR/host/lxc-run" "$HOME/.local/bin/lxc-run"
 systemctl --user daemon-reload
 systemctl --user enable --now lxc-dbus-proxy.service
 
-echo "2/3 Elevating once (${ELEVATE[0]}) to create and provision '$CONTAINER' ($DISTRO $RELEASE)..."
+echo "4/4 Elevating once (${ELEVATE[0]}) to create and provision '$CONTAINER' (fedora-toolbox:$RELEASE)..."
 printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
-    SCRIPT_DIR="$1" CONTAINER="$2" DISTRO="$3" RELEASE="$4" ARCH="$5"
-    CUSER="$6" HOST_UID="$7" HOST_GID="$8" TMP_CONF="$9" ROUTER_BIN="${10}"
+    SCRIPT_DIR="$1" CONTAINER="$2" CUSER="$3" HOST_UID="$4" HOST_GID="$5"
+    TMP_BASE_CONF="$6" TMP_WORK_CONF="$7" ROUTER_BIN="$8" ROOTFS_TAR="$9"
     LXC_DIR="/var/lib/lxc/$CONTAINER"
     ROOTFS="$LXC_DIR/rootfs"
 
-    lxc-create -n "$CONTAINER" -t download -- -d "$DISTRO" -r "$RELEASE" -a "$ARCH" </dev/null
+    if [ -e "$LXC_DIR" ]; then
+        echo "Error: $LXC_DIR already exists. Remove it first with ./uninstall.sh -n $CONTAINER." >&2
+        exit 1
+    fi
 
-    sed -i "/^lxc\.net\./d" "$LXC_DIR/config"
-    install -Dm644 "$TMP_CONF" "$LXC_DIR/work.conf"
-    echo "lxc.include = $LXC_DIR/work.conf" >> "$LXC_DIR/config"
+    mkdir -p "$ROOTFS"
+    tar --numeric-owner -xpf "$ROOTFS_TAR" -C "$ROOTFS"
+
+    install -Dm644 "$TMP_BASE_CONF" "$LXC_DIR/config"
+    install -Dm644 "$TMP_WORK_CONF" "$LXC_DIR/work.conf"
     install -Dm755 "$SCRIPT_DIR/lxc/autodev-hook.sh" "$LXC_DIR/autodev-hook.sh"
+
+    # Reset machine-id and hostname for fresh container identity
+    rm -f "$ROOTFS/etc/machine-id"
+    : > "$ROOTFS/etc/machine-id"
+    printf "%s\n" "$CONTAINER" > "$ROOTFS/etc/hostname"
 
     for f in etc/localtime etc/hosts etc/resolv.conf; do
         rm -f "$ROOTFS/$f"
@@ -162,11 +231,6 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
 
     lxc-start -n "$CONTAINER" </dev/null
 
-    if lxc-attach -n "$CONTAINER" -- command -v dnf >/dev/null 2>&1; then
-        echo "    Installing flatpak-spawn and bash-completion inside container..."
-        lxc-attach -n "$CONTAINER" -- dnf install -y flatpak-spawn bash-completion </dev/null || true
-    fi
-
     if [ ! -x "$ROOTFS/usr/local/bin/dbus-router" ]; then
         if lxc-attach -n "$CONTAINER" -- command -v g++ >/dev/null 2>&1; then
             echo "    Compiling dbus-router inside container..."
@@ -187,6 +251,7 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
     " </dev/null
 
     lxc-attach -n "$CONTAINER" -- chpasswd
-' _ "$SCRIPT_DIR" "$CONTAINER" "$DISTRO" "$RELEASE" "$ARCH" "$CUSER" "$HOST_UID" "$HOST_GID" "$TMP_CONF" "$ROUTER_BIN"
+' _ "$SCRIPT_DIR" "$CONTAINER" "$CUSER" "$HOST_UID" "$HOST_GID" \
+    "$TMP_BASE_CONF" "$TMP_WORK_CONF" "$ROUTER_BIN" "$ROOTFS_TAR"
 
-echo "3/3 Done. Run: lxc-run $CONTAINER"
+echo "Done. Run: lxc-run $CONTAINER"
