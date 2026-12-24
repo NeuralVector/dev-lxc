@@ -40,7 +40,7 @@ fi
 
 echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
 "${ELEVATE[@]}" bash -euo pipefail -c '
-    CONTAINER="$1" KEEP_IMAGE="$2"
+    CONTAINER="$1"
     if lxc-info -n "$CONTAINER" >/dev/null 2>&1; then
         lxc-stop -n "$CONTAINER" -k >/dev/null 2>&1 || true
         lxc-destroy -n "$CONTAINER"
@@ -48,19 +48,23 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
     else
         echo "    Container '\''$CONTAINER'\'' not found, skipping."
     fi
-    if [ "$KEEP_IMAGE" -eq 1 ]; then
-        echo "    Keeping cached image in /var/cache/lxc/download."
-    else
-        rm -rf /var/cache/lxc/download
-        echo "    Removed cached image in /var/cache/lxc/download."
-    fi
-' _ "$CONTAINER" "$KEEP_IMAGE"
+' _ "$CONTAINER"
 
-echo "2/2 Removing host D-Bus proxy service and lxc-run..."
+echo "2/2 Removing host D-Bus proxy service, lxc-run, and images..."
 systemctl --user disable --now lxc-dbus-proxy.service >/dev/null 2>&1 || true
 rm -f "$HOME/.config/systemd/user/lxc-dbus-proxy.service"
 systemctl --user daemon-reload
 rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-bus"
 rm -f "$HOME/.local/bin/lxc-run"
+
+if [ "$KEEP_IMAGE" -eq 1 ]; then
+    echo "    Keeping local Podman dev-lxc images."
+elif command -v podman >/dev/null 2>&1; then
+    mapfile -t imgs < <(podman images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=localhost/dev-lxc' 2>/dev/null || true)
+    if [ "${#imgs[@]}" -gt 0 ]; then
+        podman rmi -f "${imgs[@]}" >/dev/null
+        echo "    Removed local Podman images: ${imgs[*]}"
+    fi
+fi
 
 echo "Done."
