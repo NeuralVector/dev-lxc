@@ -35,7 +35,9 @@ if [ "$(id -u)" -ge 1000 ]; then
     fi
 
     # Keep container system D-Bus default (required for pkexec + polkitd); opt-in alias for host
-    alias host-dbus='DBUS_SYSTEM_BUS_ADDRESS=unix:path=/host/run/dbus/system_bus_socket'
+    if [ -S "/host/run/dbus/system_bus_socket" ]; then
+        alias host-dbus='DBUS_SYSTEM_BUS_ADDRESS=unix:path=/host/run/dbus/system_bus_socket'
+    fi
 
     # Push session env into container systemd --user and trigger XDG autostart
     if [ -S "$LOCAL_RUN/systemd/private" ] && command -v systemctl >/dev/null 2>&1; then

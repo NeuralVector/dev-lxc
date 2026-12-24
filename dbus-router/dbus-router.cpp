@@ -95,6 +95,7 @@ struct RoutingRules {
         "org.freedesktop.secrets",
         "org.freedesktop.ScreenSaver",
         "org.kde.StatusNotifierWatcher",
+        "org.freedesktop.Flatpak.*",
     };
 
     std::vector<std::string> host_own = {
