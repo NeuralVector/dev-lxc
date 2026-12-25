@@ -8,7 +8,7 @@ for src in /dev/*; do
     dst="$DST_DEV/$name"
 
     case "$name" in
-        ptmx|pts|console|tty|tty[0-9]*|fd|stdin|stdout|stderr|shm|mqueue|log|initctl|null|zero|full|random|urandom|kmsg|core|lxc)
+        ptmx|pts|console|tty|tty[0-9]*|fd|stdin|stdout|stderr|shm|mqueue|log|initctl|null|zero|full|random|urandom|kmsg|core|lxc|watchdog|watchdog[0-9]*)
             continue
             ;;
     esac

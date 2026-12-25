@@ -25,6 +25,10 @@ if [ "$(id -u)" -ge 1000 ]; then
     fi
     export DISPLAY="${DISPLAY:-:0}"
     export XDG_SESSION_TYPE="${XDG_SESSION_TYPE:-wayland}"
+    export EGL_PLATFORM="${EGL_PLATFORM:-wayland}"
+    export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+    export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland,x11}"
+    export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
     [ -S "$LOCAL_RUN/pulse/native" ] && export PULSE_SERVER="unix:$LOCAL_RUN/pulse/native"
 
     # Private session D-Bus routed via C++17 dual-bus router (fallback: container bus)
@@ -46,7 +50,7 @@ if [ "$(id -u)" -ge 1000 ]; then
     # Push session env into container systemd --user and trigger XDG autostart
     if [ -S "$LOCAL_RUN/systemd/private" ] && command -v systemctl >/dev/null 2>&1; then
         _lxc_env=()
-        for _var in WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS XDG_CURRENT_DESKTOP; do
+        for _var in WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS XDG_CURRENT_DESKTOP; do
             _val="${!_var-}"
             [ -n "$_val" ] && _lxc_env+=("${_var}=${_val}")
         done
