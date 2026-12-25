@@ -50,11 +50,13 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
     fi
 ' _ "$CONTAINER"
 
-echo "2/2 Removing host D-Bus proxy service, lxc-run, and images..."
-systemctl --user disable --now lxc-dbus-proxy.service >/dev/null 2>&1 || true
-rm -f "$HOME/.config/systemd/user/lxc-dbus-proxy.service"
+echo "2/2 Removing host D-Bus proxy services, lxc-run, and images..."
+systemctl --user disable --now lxc-dbus-proxy.service lxc-sys-dbus-proxy.service >/dev/null 2>&1 || true
+rm -f "$HOME/.config/systemd/user/lxc-dbus-proxy.service" \
+      "$HOME/.config/systemd/user/lxc-sys-dbus-proxy.service"
 systemctl --user daemon-reload
-rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-bus"
+rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-bus" \
+      "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-sys-bus"
 rm -f "$HOME/.local/bin/lxc-run"
 
 if [ "$KEEP_IMAGE" -eq 1 ]; then
