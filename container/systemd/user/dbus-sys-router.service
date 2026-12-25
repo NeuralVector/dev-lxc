@@ -1,0 +1,22 @@
+[Unit]
+Description=Dual-Bus System D-Bus Router for LXC
+After=dbus-broker.service dbus.socket
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/rm -f %t/lxc-sys-router
+ExecStart=/usr/local/bin/dbus-router \
+    --listen %t/lxc-sys-router \
+    --container /run/dbus/system_bus_socket \
+    --host /host/run/user/%U/lxc-sys-bus \
+    --talk org.freedesktop.NetworkManager.* \
+    --talk org.fedoraproject.FirewallD1.* \
+    --talk org.bluez.* \
+    --talk org.freedesktop.UPower.* \
+    --talk org.freedesktop.UDisks2.*
+ExecStopPost=/usr/bin/rm -f %t/lxc-sys-router
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=default.target

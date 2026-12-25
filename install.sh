@@ -43,12 +43,14 @@ REQUIRED_FILES=(
     "lxc/work.conf.tmpl"
     "lxc/autodev-hook.sh"
     "host/lxc-dbus-proxy.service"
+    "host/lxc-sys-dbus-proxy.service"
     "host/lxc-run"
     "container/tmpfiles.d/host-links.conf"
     "container/profile.d/99-host-session.sh"
     "container/bin/host-exec"
     "container/bash-completion/host-exec"
     "container/systemd/user/dbus-router.service"
+    "container/systemd/user/dbus-sys-router.service"
     "container/systemd/user/container-autostart.target"
     "dbus-router/dbus-router.cpp"
 )
@@ -145,11 +147,12 @@ fi
 podman rm -f "$EXPORT_CID" >/dev/null
 EXPORT_CID=""
 
-echo "3/4 Installing host D-Bus proxy service and lxc-run..."
+echo "3/4 Installing host D-Bus proxy services and lxc-run..."
 install -Dm644 "$SCRIPT_DIR/host/lxc-dbus-proxy.service" "$HOME/.config/systemd/user/lxc-dbus-proxy.service"
+install -Dm644 "$SCRIPT_DIR/host/lxc-sys-dbus-proxy.service" "$HOME/.config/systemd/user/lxc-sys-dbus-proxy.service"
 install -Dm755 "$SCRIPT_DIR/host/lxc-run" "$HOME/.local/bin/lxc-run"
 systemctl --user daemon-reload
-systemctl --user enable --now lxc-dbus-proxy.service
+systemctl --user enable --now lxc-dbus-proxy.service lxc-sys-dbus-proxy.service
 
 echo "4/4 Elevating once (${ELEVATE[0]}) to create and provision '$CONTAINER' (fedora:$RELEASE)..."
 printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
@@ -191,12 +194,15 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         "$ROOTFS/usr/share/bash-completion/completions/host-exec"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-router.service" \
         "$ROOTFS/etc/systemd/user/dbus-router.service"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-sys-router.service" \
+        "$ROOTFS/etc/systemd/user/dbus-sys-router.service"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/container-autostart.target" \
         "$ROOTFS/etc/systemd/user/container-autostart.target"
 
-    # Enable dbus-router.service globally and enable user lingering offline
+    # Enable D-Bus routers globally and enable user lingering offline
     mkdir -p "$ROOTFS/etc/systemd/user/default.target.wants" "$ROOTFS/var/lib/systemd/linger"
     ln -sfn ../dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-router.service"
+    ln -sfn ../dbus-sys-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-sys-router.service"
     touch "$ROOTFS/var/lib/systemd/linger/$CUSER"
 
     # Install dbus-router binary (or source for in-container build fallback)

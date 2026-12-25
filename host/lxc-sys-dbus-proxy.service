@@ -1,0 +1,25 @@
+[Unit]
+Description=Filtered Host System D-Bus Proxy for LXC
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/rm -f %t/lxc-sys-bus
+ExecStart=/usr/bin/xdg-dbus-proxy unix:path=/run/dbus/system_bus_socket %t/lxc-sys-bus \
+    --filter \
+    --talk=org.freedesktop.NetworkManager \
+    --talk=org.freedesktop.NetworkManager.* \
+    --talk=org.fedoraproject.FirewallD1 \
+    --talk=org.fedoraproject.FirewallD1.* \
+    --talk=org.bluez \
+    --talk=org.bluez.* \
+    --talk=org.freedesktop.UPower \
+    --talk=org.freedesktop.UPower.* \
+    --talk=org.freedesktop.UDisks2 \
+    --talk=org.freedesktop.UDisks2.*
+ExecStopPost=/usr/bin/rm -f %t/lxc-sys-bus
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=graphical-session.target

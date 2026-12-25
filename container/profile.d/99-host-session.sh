@@ -34,7 +34,11 @@ if [ "$(id -u)" -ge 1000 ]; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$LOCAL_RUN/bus"
     fi
 
-    # Keep container system D-Bus default (required for pkexec + polkitd); opt-in alias for host
+    # Dual-bus system D-Bus router (routes host NetworkManager/firewalld/BlueZ/UPower/UDisks2
+    # to host proxy while keeping container polkitd/systemd/libvirtd/snapd local)
+    if [ -S "$LOCAL_RUN/lxc-sys-router" ]; then
+        export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$LOCAL_RUN/lxc-sys-router"
+    fi
     if [ -S "/host/run/dbus/system_bus_socket" ]; then
         alias host-dbus='DBUS_SYSTEM_BUS_ADDRESS=unix:path=/host/run/dbus/system_bus_socket'
     fi
@@ -42,7 +46,7 @@ if [ "$(id -u)" -ge 1000 ]; then
     # Push session env into container systemd --user and trigger XDG autostart
     if [ -S "$LOCAL_RUN/systemd/private" ] && command -v systemctl >/dev/null 2>&1; then
         _lxc_env=()
-        for _var in WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE PULSE_SERVER DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP; do
+        for _var in WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS XDG_CURRENT_DESKTOP; do
             _val="${!_var-}"
             [ -n "$_val" ] && _lxc_env+=("${_var}=${_val}")
         done
