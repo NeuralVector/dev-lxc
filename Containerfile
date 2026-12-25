@@ -6,7 +6,7 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         --skip-broken \
         --skip-unavailable \
         --exclude='NetworkManager*,firewalld*,kernel*,dracut*,grub2*,shim*,linux-firmware*,microcode_ctl,plymouth*,selinux-policy*,chrony*,systemd-resolved*,openssh-server' \
-        core standard \
+        core standard base-graphical fonts multimedia \
     && dnf install -y \
         systemd \
         dbus-broker \
@@ -14,4 +14,14 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         flatpak-spawn \
         bash-completion \
         xhost \
+        xdg-utils \
+        libwayland-client \
+        libwayland-cursor \
+        libwayland-egl \
+        qt5-qtwayland \
+        qt6-qtwayland \
+        vulkan-loader \
+        mesa-va-drivers \
+        adwaita-icon-theme \
+        hicolor-icon-theme \
     && dnf clean all

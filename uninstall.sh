@@ -3,12 +3,12 @@ set -euo pipefail
 
 [ "$(id -u)" -ne 0 ] || { echo "Error: run ./uninstall.sh as your normal user, not root/sudo." >&2; exit 1; }
 
-if command -v pkexec >/dev/null 2>&1; then
-    ELEVATE=(pkexec)
-elif command -v sudo >/dev/null 2>&1; then
+if command -v sudo >/dev/null 2>&1; then
     ELEVATE=(sudo)
+elif command -v pkexec >/dev/null 2>&1; then
+    ELEVATE=(pkexec)
 else
-    echo "Error: neither pkexec nor sudo found." >&2; exit 1
+    echo "Error: neither sudo nor pkexec found." >&2; exit 1
 fi
 
 CONTAINER="${CONTAINER:-}"

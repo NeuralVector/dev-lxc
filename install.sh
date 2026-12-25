@@ -3,12 +3,12 @@ set -euo pipefail
 
 [ "$(id -u)" -ne 0 ] || { echo "Error: run ./install.sh as your normal user, not root/sudo." >&2; exit 1; }
 
-if command -v pkexec >/dev/null 2>&1; then
-    ELEVATE=(pkexec)
-elif command -v sudo >/dev/null 2>&1; then
+if command -v sudo >/dev/null 2>&1; then
     ELEVATE=(sudo)
+elif command -v pkexec >/dev/null 2>&1; then
+    ELEVATE=(pkexec)
 else
-    echo "Error: neither pkexec nor sudo found." >&2; exit 1
+    echo "Error: neither sudo nor pkexec found." >&2; exit 1
 fi
 
 command -v podman >/dev/null 2>&1 || { echo "Error: podman is required to build the rootfs image." >&2; exit 1; }
@@ -48,6 +48,7 @@ REQUIRED_FILES=(
     "container/tmpfiles.d/host-links.conf"
     "container/profile.d/99-host-session.sh"
     "container/bin/host-exec"
+    "container/bin/xdg-open"
     "container/bash-completion/host-exec"
     "container/systemd/user/dbus-router.service"
     "container/systemd/user/dbus-sys-router.service"
@@ -122,7 +123,7 @@ if command -v g++ >/dev/null 2>&1; then
     echo "Compiling dbus-router..."
     ROUTER_BIN="$TMP_DIR/dbus-router"
     g++ -std=c++17 -O2 -Wall -Wextra -pthread "$SCRIPT_DIR/dbus-router/dbus-router.cpp" -o "$ROUTER_BIN"
-elif [ -x "$SCRIPT_DIR/dbus-router/dbus-router" ]; then
+elif [ -x "$SCRIPT_DIR/dbus-router/dbus-router" ] && [ "$SCRIPT_DIR/dbus-router/dbus-router" -nt "$SCRIPT_DIR/dbus-router/dbus-router.cpp" ]; then
     echo "Using prebuilt dbus-router/dbus-router (host g++ not found)."
     ROUTER_BIN="$SCRIPT_DIR/dbus-router/dbus-router"
 fi
@@ -167,7 +168,8 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
     fi
 
     mkdir -p "$ROOTFS"
-    tar --numeric-owner -xpf "$ROOTFS_TAR" -C "$ROOTFS"
+    tar --numeric-owner --no-xattrs -xpf "$ROOTFS_TAR" -C "$ROOTFS"
+    command -v chcon >/dev/null 2>&1 && chcon -R -h -t usr_t "$ROOTFS" >/dev/null 2>&1 || true
 
     install -Dm644 "$TMP_BASE_CONF" "$LXC_DIR/config"
     install -Dm644 "$TMP_WORK_CONF" "$LXC_DIR/work.conf"
@@ -190,6 +192,8 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         "$ROOTFS/etc/profile.d/99-host-session.sh"
     install -Dm755 "$SCRIPT_DIR/container/bin/host-exec" \
         "$ROOTFS/usr/local/bin/host-exec"
+    install -Dm755 "$SCRIPT_DIR/container/bin/xdg-open" \
+        "$ROOTFS/usr/local/bin/xdg-open"
     install -Dm644 "$SCRIPT_DIR/container/bash-completion/host-exec" \
         "$ROOTFS/usr/share/bash-completion/completions/host-exec"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-router.service" \
@@ -198,9 +202,15 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         "$ROOTFS/etc/systemd/user/dbus-sys-router.service"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/container-autostart.target" \
         "$ROOTFS/etc/systemd/user/container-autostart.target"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/system/console-getty.service.d/override.conf" \
+        "$ROOTFS/etc/systemd/system/console-getty.service.d/override.conf"
 
-    # Enable D-Bus routers globally and enable user lingering offline
-    mkdir -p "$ROOTFS/etc/systemd/user/default.target.wants" "$ROOTFS/var/lib/systemd/linger"
+    # Enable console-getty, D-Bus routers globally, and user lingering offline
+    mkdir -p "$ROOTFS/etc/systemd/system/getty.target.wants" \
+        "$ROOTFS/etc/systemd/user/default.target.wants" \
+        "$ROOTFS/var/lib/systemd/linger"
+    ln -sfn /usr/lib/systemd/system/console-getty.service \
+        "$ROOTFS/etc/systemd/system/getty.target.wants/console-getty.service"
     ln -sfn ../dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-router.service"
     ln -sfn ../dbus-sys-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-sys-router.service"
     touch "$ROOTFS/var/lib/systemd/linger/$CUSER"
@@ -254,6 +264,8 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         getent group $HOST_GID >/dev/null || groupadd -g $HOST_GID $CUSER
         sudo_grp=\$(getent group wheel >/dev/null && echo wheel || echo sudo)
         id -u $CUSER >/dev/null 2>&1 || useradd -m -u $HOST_UID -g $HOST_GID -G \"\$sudo_grp\" -s /bin/bash $CUSER
+        loginctl enable-linger $CUSER >/dev/null 2>&1 || true
+        systemctl start user@${HOST_UID}.service >/dev/null 2>&1 || true
     " </dev/null
 
     lxc-attach -n "$CONTAINER" -- chpasswd

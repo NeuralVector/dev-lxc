@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Host-first URI dispatcher with container fallback.
+# Override per app/command: LXC_LOCAL_XDG_OPEN=1 <app>
+# Override per URI scheme:  add scheme (one per line) to ~/.config/lxc-local-schemes
+set -euo pipefail
+
+if [ $# -eq 1 ] && [[ "$1" =~ ^([a-zA-Z][a-zA-Z0-9+.-]*): ]] && [[ "$1" != file://* ]]; then
+    scheme="${BASH_REMATCH[1],,}"
+    force_local="${LXC_LOCAL_XDG_OPEN:-0}"
+
+    if [ "$force_local" != "1" ]; then
+        for cfg in "$HOME/.config/lxc-local-schemes" /etc/lxc-local-schemes; do
+            if [ -r "$cfg" ] && grep -qxF "$scheme" "$cfg" 2>/dev/null; then
+                force_local=1
+                break
+            fi
+        done
+    fi
+
+    if [ "$force_local" != "1" ] && [ -x /usr/local/bin/host-exec ]; then
+        if /usr/local/bin/host-exec xdg-mime query default "x-scheme-handler/${scheme}" 2>/dev/null | grep -q .; then
+            exec /usr/local/bin/host-exec xdg-open "$1"
+        elif ! xdg-mime query default "x-scheme-handler/${scheme}" 2>/dev/null | grep -q .; then
+            /usr/local/bin/host-exec xdg-open "$1" && exit 0
+        fi
+    fi
+fi
+
+exec /usr/bin/xdg-open "$@"
