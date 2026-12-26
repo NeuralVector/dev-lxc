@@ -28,6 +28,8 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -35,6 +37,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -159,6 +162,7 @@ struct RoutingRules {
             trim(val, "\"'");
             if (val.empty()) continue;
 
+            if (val.compare(0, 24, "/org/freedesktop/portal/") == 0) return true;
             for (const auto& talk : host_talk) {
                 if (match_rule(talk, val)) return true;
             }
@@ -347,6 +351,7 @@ struct Message {
     uint32_t    reply_serial = 0;
     std::string destination;
     std::string sender;
+    std::string signature;
     uint32_t    unix_fds = 0;
 
     std::vector<uint8_t> raw;
@@ -449,6 +454,10 @@ std::unique_ptr<Message> parse_header(std::vector<uint8_t> raw) {
         } else if (sig == "g") {
             if (pos >= end) break;
             uint8_t slen = raw[pos++];
+            if (pos + slen + 1 > raw.size()) break;
+            if (code == kHeaderSignature) {
+                msg->signature.assign(reinterpret_cast<const char*>(raw.data() + pos), slen);
+            }
             pos += size_t(slen) + 1;
         } else {
             break;
@@ -766,6 +775,324 @@ std::unique_ptr<Message> new_error_message(const Message& reply_to,
 }
 
 // ---------------------------------------------------------------------------
+// Portal Object Path Translation (Container Unique Name <-> Host Unique Name)
+// ---------------------------------------------------------------------------
+
+std::string unique_name_to_portal_token(const std::string& uname) {
+    std::string out;
+    out.reserve(uname.size());
+    size_t start = (!uname.empty() && uname[0] == ':') ? 1 : 0;
+    for (size_t i = start; i < uname.size(); ++i) {
+        out.push_back(uname[i] == '.' ? '_' : uname[i]);
+    }
+    return out;
+}
+
+std::string rewrite_portal_string(const std::string& s,
+                                  const std::string& from_token,
+                                  const std::string& to_token,
+                                  bool& changed) {
+    static const char* kPrefixes[] = {
+        "/org/freedesktop/portal/desktop/request/",
+        "/org/freedesktop/portal/desktop/session/",
+    };
+    std::string out = s;
+    for (const char* prefix : kPrefixes) {
+        std::string needle = std::string(prefix) + from_token + "/";
+        std::string repl   = std::string(prefix) + to_token + "/";
+        size_t pos = 0;
+        while ((pos = out.find(needle, pos)) != std::string::npos) {
+            out.replace(pos, needle.size(), repl);
+            pos += repl.size();
+            changed = true;
+        }
+    }
+    return out;
+}
+
+size_t dbus_type_alignment(char c) {
+    switch (c) {
+        case 'y': case 'g': case 'v': return 1;
+        case 'n': case 'q':           return 2;
+        case 'b': case 'i': case 'u': case 'h':
+        case 's': case 'o': case 'a': return 4;
+        case 'x': case 't': case 'd':
+        case '(': case '{':           return 8;
+        default:                      return 1;
+    }
+}
+
+size_t dbus_next_complete_type(const std::string& sig, size_t pos) {
+    if (pos >= sig.size()) return pos;
+    char c = sig[pos];
+    if (c == 'a') {
+        return dbus_next_complete_type(sig, pos + 1);
+    }
+    if (c == '(' || c == '{') {
+        char close = (c == '(') ? ')' : '}';
+        int depth = 1;
+        ++pos;
+        while (pos < sig.size() && depth > 0) {
+            if (sig[pos] == c) ++depth;
+            else if (sig[pos] == close) --depth;
+            ++pos;
+        }
+        return pos;
+    }
+    return pos + 1;
+}
+
+struct DbusBodyRewriter {
+    const uint8_t*     in;
+    size_t             in_size;
+    uint8_t            endian;
+    const std::string& from_token;
+    const std::string& to_token;
+    size_t             rpos = 0;
+    std::vector<uint8_t> out;
+    bool               changed = false;
+
+    bool align_read(size_t a) {
+        rpos = align_up(rpos, a);
+        return rpos <= in_size;
+    }
+
+    void align_write(size_t a) {
+        while (out.size() % a != 0) out.push_back(0);
+    }
+
+    bool copy_fixed(size_t a, size_t sz) {
+        if (!align_read(a) || rpos + sz > in_size) return false;
+        align_write(a);
+        out.insert(out.end(), in + rpos, in + rpos + sz);
+        rpos += sz;
+        return true;
+    }
+
+    bool rewrite_signature(const std::string& sig) {
+        size_t spos = 0;
+        while (spos < sig.size()) {
+            if (!rewrite_type(sig, spos)) return false;
+        }
+        return true;
+    }
+
+    bool rewrite_type(const std::string& sig, size_t& spos) {
+        if (spos >= sig.size()) return false;
+        char c = sig[spos++];
+        switch (c) {
+            case 'y': return copy_fixed(1, 1);
+            case 'n': case 'q': return copy_fixed(2, 2);
+            case 'b': case 'i': case 'u': case 'h': return copy_fixed(4, 4);
+            case 'x': case 't': case 'd': return copy_fixed(8, 8);
+            case 'g': {
+                if (rpos >= in_size) return false;
+                uint8_t len = in[rpos++];
+                if (rpos + len + 1 > in_size) return false;
+                out.push_back(len);
+                out.insert(out.end(), in + rpos, in + rpos + len + 1);
+                rpos += len + 1;
+                return true;
+            }
+            case 's': case 'o': {
+                if (!align_read(4) || rpos + 4 > in_size) return false;
+                uint32_t len = read_u32(in + rpos, endian);
+                rpos += 4;
+                if (rpos + len + 1 > in_size) return false;
+                std::string val(reinterpret_cast<const char*>(in + rpos), len);
+                rpos += len + 1;
+                std::string nval = rewrite_portal_string(val, from_token, to_token, changed);
+                align_write(4);
+                uint8_t lenbuf[4];
+                write_u32(lenbuf, static_cast<uint32_t>(nval.size()), endian);
+                out.insert(out.end(), lenbuf, lenbuf + 4);
+                out.insert(out.end(), nval.begin(), nval.end());
+                out.push_back(0);
+                return true;
+            }
+            case 'v': {
+                if (rpos >= in_size) return false;
+                uint8_t len = in[rpos++];
+                if (rpos + len + 1 > in_size) return false;
+                std::string vsig(reinterpret_cast<const char*>(in + rpos), len);
+                out.push_back(len);
+                out.insert(out.end(), in + rpos, in + rpos + len + 1);
+                rpos += len + 1;
+                size_t vspos = 0;
+                return rewrite_type(vsig, vspos);
+            }
+            case 'a': {
+                size_t elem_end = dbus_next_complete_type(sig, spos);
+                std::string elem_sig = sig.substr(spos, elem_end - spos);
+                spos = elem_end;
+                if (elem_sig.empty()) return false;
+
+                if (!align_read(4) || rpos + 4 > in_size) return false;
+                uint32_t arr_len = read_u32(in + rpos, endian);
+                rpos += 4;
+
+                size_t elem_align = dbus_type_alignment(elem_sig[0]);
+                if (!align_read(elem_align) || rpos + arr_len > in_size) return false;
+                size_t arr_end = rpos + arr_len;
+
+                align_write(4);
+                size_t wlen_pos = out.size();
+                out.resize(out.size() + 4, 0);
+                align_write(elem_align);
+                size_t wstart = out.size();
+
+                if (elem_sig == "y") {
+                    out.insert(out.end(), in + rpos, in + arr_end);
+                    rpos = arr_end;
+                } else {
+                    while (rpos < arr_end) {
+                        size_t es = 0;
+                        if (!rewrite_type(elem_sig, es)) return false;
+                    }
+                }
+                uint32_t new_arr_len = static_cast<uint32_t>(out.size() - wstart);
+                write_u32(out.data() + wlen_pos, new_arr_len, endian);
+                return true;
+            }
+            case '(': case '{': {
+                char close = (c == '(') ? ')' : '}';
+                if (!align_read(8)) return false;
+                align_write(8);
+                while (spos < sig.size() && sig[spos] != close) {
+                    if (!rewrite_type(sig, spos)) return false;
+                }
+                if (spos >= sig.size() || sig[spos] != close) return false;
+                ++spos;
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+};
+
+std::unique_ptr<Message> rewrite_message_portal_paths(const Message& msg,
+                                                      const std::string& from_token,
+                                                      const std::string& to_token) {
+    if (from_token.empty() || to_token.empty() || from_token == to_token) return nullptr;
+
+    // Fast pre-check: skip messages that never mention portal desktop paths
+    static constexpr char kMarker[] = "/org/freedesktop/portal/desktop/";
+    const char* raw_chars = reinterpret_cast<const char*>(msg.raw.data());
+    if (std::string_view(raw_chars, msg.raw.size()).find(kMarker) == std::string_view::npos) {
+        return nullptr;
+    }
+
+    bool any_changed = false;
+
+    // 1. Rewrite header fields if kHeaderPath contains the portal path
+    std::vector<uint8_t> new_header(msg.raw.begin(), msg.raw.begin() + msg.header_length);
+    if (msg.path.find(kMarker) != std::string::npos) {
+        bool path_changed = false;
+        std::string new_path = rewrite_portal_string(msg.path, from_token, to_token, path_changed);
+        if (path_changed) {
+            uint32_t fields_len = read_u32(msg.raw.data() + 12, msg.endianness);
+            size_t end = 16 + size_t(fields_len);
+            if (end > msg.raw.size()) return nullptr;
+
+            std::vector<uint8_t> fields;
+            fields.reserve(fields_len + 32);
+            size_t pos = 16;
+            while (pos < end) {
+                pos = align_up(pos, 8);
+                if (pos >= end) break;
+                size_t fstart = pos;
+                uint8_t code = msg.raw[pos++];
+                if (pos >= end) break;
+                uint8_t sig_len = msg.raw[pos++];
+                if (pos + sig_len >= end) break;
+                std::string fsig(reinterpret_cast<const char*>(msg.raw.data() + pos), sig_len);
+                pos += sig_len + 1;
+                if (fsig == "s" || fsig == "o") {
+                    pos = align_up(pos, 4);
+                    if (pos + 4 > end) break;
+                    uint32_t slen = read_u32(msg.raw.data() + pos, msg.endianness);
+                    pos += 4 + slen + 1;
+                } else if (fsig == "u") {
+                    pos = align_up(pos, 4);
+                    pos += 4;
+                } else if (fsig == "g") {
+                    if (pos >= end) break;
+                    uint8_t glen = msg.raw[pos++];
+                    pos += size_t(glen) + 1;
+                } else {
+                    return nullptr;
+                }
+                if (pos > end) return nullptr;
+
+                while ((16 + fields.size()) % 8 != 0) fields.push_back(0);
+                if (code == kHeaderPath && fsig == "o") {
+                    fields.push_back(kHeaderPath);
+                    fields.push_back(1);
+                    fields.push_back('o');
+                    fields.push_back(0);
+                    while ((16 + fields.size()) % 4 != 0) fields.push_back(0);
+                    uint8_t lenbuf[4];
+                    write_u32(lenbuf, static_cast<uint32_t>(new_path.size()), msg.endianness);
+                    fields.insert(fields.end(), lenbuf, lenbuf + 4);
+                    fields.insert(fields.end(), new_path.begin(), new_path.end());
+                    fields.push_back(0);
+                } else {
+                    fields.insert(fields.end(), msg.raw.begin() + fstart, msg.raw.begin() + pos);
+                }
+            }
+
+            size_t padded_hdr = align_up(16 + fields.size(), 8);
+            new_header.assign(padded_hdr, 0);
+            std::memcpy(new_header.data(), msg.raw.data(), 12);
+            write_u32(new_header.data() + 12, static_cast<uint32_t>(fields.size()), msg.endianness);
+            std::memcpy(new_header.data() + 16, fields.data(), fields.size());
+            any_changed = true;
+        }
+    }
+
+    // 2. Rewrite body if it has a signature and contains portal paths
+    std::vector<uint8_t> new_body;
+    bool body_rewritten = false;
+    if (msg.body_length > 0 && !msg.signature.empty() && msg.header_length <= msg.raw.size()) {
+        const uint8_t* body_ptr = msg.raw.data() + msg.header_length;
+        size_t body_len = msg.raw.size() - msg.header_length;
+        if (std::string_view(reinterpret_cast<const char*>(body_ptr), body_len).find(kMarker) != std::string_view::npos) {
+            DbusBodyRewriter rw{body_ptr, body_len, msg.endianness, from_token, to_token, 0, {}, false};
+            rw.out.reserve(body_len + 32);
+            if (rw.rewrite_signature(msg.signature) && rw.rpos == body_len && rw.changed) {
+                new_body = std::move(rw.out);
+                body_rewritten = true;
+                any_changed = true;
+            }
+        }
+    }
+
+    if (!any_changed) return nullptr;
+
+    std::vector<uint8_t> raw;
+    if (body_rewritten) {
+        raw.reserve(new_header.size() + new_body.size());
+        raw.insert(raw.end(), new_header.begin(), new_header.end());
+        raw.insert(raw.end(), new_body.begin(), new_body.end());
+        write_u32(raw.data() + 4, static_cast<uint32_t>(new_body.size()), msg.endianness);
+    } else {
+        size_t body_len = msg.raw.size() - msg.header_length;
+        raw.reserve(new_header.size() + body_len);
+        raw.insert(raw.end(), new_header.begin(), new_header.end());
+        raw.insert(raw.end(), msg.raw.begin() + msg.header_length, msg.raw.end());
+    }
+
+    auto out = parse_header(std::move(raw));
+    if (!out) return nullptr;
+    if (!msg.fds.empty()) {
+        out->fds = dup_fds(msg.fds);
+        if (out->fds.empty()) return nullptr;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
 // Router & Per-Client Session (matches lxg container/dbus/router.go)
 // ---------------------------------------------------------------------------
 
@@ -824,8 +1151,16 @@ public:
                 while (auto msg = reader.read_message()) {
                     if (!handle_upstream(Target::Host, std::move(msg))) break;
                 }
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    host_hello_done_ = true;
+                }
+                cv_.notify_all();
                 shutdown_all();
             });
+        } else {
+            std::lock_guard<std::mutex> lk(mu_);
+            host_hello_done_ = true;
         }
 
         {
@@ -857,6 +1192,27 @@ private:
             if (container_fd_ >= 0) shutdown(container_fd_, SHUT_RDWR);
             if (host_fd_ >= 0)      shutdown(host_fd_, SHUT_RDWR);
         }
+        cv_.notify_all();
+    }
+
+    std::unique_ptr<Message> translate_for_host(const Message& msg) {
+        std::string ctok, htok;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            ctok = container_portal_token_;
+            htok = host_portal_token_;
+        }
+        return rewrite_message_portal_paths(msg, ctok, htok);
+    }
+
+    std::unique_ptr<Message> translate_for_client(const Message& msg) {
+        std::string ctok, htok;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            ctok = container_portal_token_;
+            htok = host_portal_token_;
+        }
+        return rewrite_message_portal_paths(msg, htok, ctok);
     }
 
     bool send_to_client(const Message& msg) {
@@ -919,7 +1275,8 @@ private:
 
         if (route_destination(msg.destination) == Target::Host) {
             if (host_fd_ >= 0) {
-                return send_to_host(msg, HostPendingKind::Forward);
+                auto translated = translate_for_host(msg);
+                return send_to_host(translated ? *translated : msg, HostPendingKind::Forward);
             }
             auto err_msg = new_error_message(
                 msg,
@@ -955,6 +1312,10 @@ private:
         const std::string& m = msg.member;
 
         if (m == "Hello") {
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                container_hello_serial_ = msg.serial;
+            }
             if (host_fd_ >= 0) {
                 note_host_pending(msg.serial, HostPendingKind::Swallow, m);
                 if (!write_host_copy(msg)) erase_host_pending(msg.serial);
@@ -966,7 +1327,8 @@ private:
             std::string rule = extract_first_string_arg(msg);
             if (cfg_.rules.match_signal_rule_host(rule) && host_fd_ >= 0) {
                 note_host_pending(msg.serial, HostPendingKind::Swallow, m);
-                if (!write_host_copy(msg)) erase_host_pending(msg.serial);
+                auto translated = translate_for_host(msg);
+                if (!write_host_copy(translated ? *translated : msg)) erase_host_pending(msg.serial);
             }
             return write_message(container_fd_, msg);
         }
@@ -1012,6 +1374,18 @@ private:
             if (take_merge(from, msg)) return true;
 
             if (from == Target::Container) {
+                if (msg->type == kTypeMethodReturn) {
+                    std::unique_lock<std::mutex> lk(mu_);
+                    if (container_hello_serial_ != 0 && msg->reply_serial == container_hello_serial_) {
+                        container_hello_serial_ = 0;
+                        container_portal_token_ = unique_name_to_portal_token(extract_first_string_arg(*msg));
+                        // Ensure host Hello has finished before client sees its unique name
+                        // and sends portal AddMatch rules.
+                        cv_.wait_for(lk, std::chrono::seconds(2), [this]() {
+                            return host_hello_done_ || closed_.load();
+                        });
+                    }
+                }
                 return send_to_client(*msg);
             }
 
@@ -1030,9 +1404,18 @@ private:
             if (!found) return true;
 
             if (pending.kind == HostPendingKind::Swallow) {
-                if (pending.member == "Hello" && msg->type == kTypeMethodReturn) {
-                    std::string uname = extract_first_string_arg(*msg);
-                    remember_host_unique(uname);
+                if (pending.member == "Hello") {
+                    if (msg->type == kTypeMethodReturn) {
+                        std::string uname = extract_first_string_arg(*msg);
+                        remember_host_unique(uname);
+                        std::lock_guard<std::mutex> lk(mu_);
+                        host_portal_token_ = unique_name_to_portal_token(uname);
+                        host_hello_done_ = true;
+                    } else {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        host_hello_done_ = true;
+                    }
+                    cv_.notify_all();
                 }
                 return true;
             }
@@ -1040,7 +1423,8 @@ private:
             if (pending.member == "GetNameOwner" && msg->type == kTypeMethodReturn) {
                 remember_host_unique(extract_first_string_arg(*msg));
             }
-            return send_to_client(*msg);
+            auto translated = translate_for_client(*msg);
+            return send_to_client(translated ? *translated : *msg);
         }
 
         if (from == Target::Host) {
@@ -1052,6 +1436,8 @@ private:
                 return send_to_client(*msg);
             }
             if (!should_forward_host_signal(*msg)) return true;
+            auto translated = translate_for_client(*msg);
+            return send_to_client(translated ? *translated : *msg);
         }
 
         return send_to_client(*msg);
@@ -1110,7 +1496,13 @@ private:
 
     std::mutex client_write_mu_;
     std::mutex mu_;
+    std::condition_variable cv_;
     std::atomic<bool> closed_{false};
+
+    uint32_t    container_hello_serial_ = 0;
+    bool        host_hello_done_        = false;
+    std::string container_portal_token_;
+    std::string host_portal_token_;
 
     std::unordered_map<uint32_t, HostPending>                 host_pending_;
     std::unordered_map<uint32_t, std::unique_ptr<MergeState>> merges_;
