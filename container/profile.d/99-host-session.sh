@@ -43,7 +43,11 @@ if [ "$(id -u)" -ge 1000 ]; then
     # Push session env into container systemd --user and trigger XDG autostart on graphical sessions
     if [ -S "$LOCAL_RUN/systemd/private" ] && command -v systemctl >/dev/null 2>&1; then
         _lxc_env=()
-        for _var in PATH WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_ID EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS XDG_CURRENT_DESKTOP; do
+        _lxc_vars=(PATH PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS)
+        if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+            _lxc_vars+=(WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_ID EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT XDG_CURRENT_DESKTOP)
+        fi
+        for _var in "${_lxc_vars[@]}"; do
             _val="${!_var-}"
             [ -n "$_val" ] && _lxc_env+=("${_var}=${_val}")
         done
@@ -51,8 +55,23 @@ if [ "$(id -u)" -ge 1000 ]; then
             systemctl --user set-environment "${_lxc_env[@]}" >/dev/null 2>&1 || true
         fi
         if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-            systemctl --user start --no-block container-autostart.target >/dev/null 2>&1 || true
+            _lxc_display_id=""
+            if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$HOST_RUN/$WAYLAND_DISPLAY" ]; then
+                _lxc_display_id="$(stat -c '%i:%Z' "$HOST_RUN/$WAYLAND_DISPLAY" 2>/dev/null || printf '%s' "$WAYLAND_DISPLAY")"
+            elif [ -n "${DISPLAY:-}" ]; then
+                _lxc_x11="/tmp/.X11-unix/X${DISPLAY#:}"
+                _lxc_x11="${_lxc_x11%%.*}"
+                _lxc_display_id="$(stat -c '%i:%Z' "$_lxc_x11" 2>/dev/null || printf '%s' "$DISPLAY")"
+            fi
+            _lxc_stamp="$LOCAL_RUN/lxc-graphical-session-id"
+            _lxc_prev="$(cat "$_lxc_stamp" 2>/dev/null || true)"
+            if [ -n "$_lxc_display_id" ] && [ "$_lxc_display_id" != "$_lxc_prev" ]; then
+                printf '%s\n' "$_lxc_display_id" > "$_lxc_stamp" 2>/dev/null || true
+                systemctl --user restart --no-block container-autostart.target >/dev/null 2>&1 || true
+            else
+                systemctl --user start --no-block container-autostart.target >/dev/null 2>&1 || true
+            fi
         fi
-        unset _lxc_env _var _val
+        unset _lxc_env _lxc_vars _var _val _lxc_display_id _lxc_x11 _lxc_stamp _lxc_prev
     fi
 fi

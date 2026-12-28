@@ -1,3 +1,4 @@
 [Unit]
 Description=Container XDG Desktop Autostart Target
 Wants=graphical-session.target xdg-desktop-autostart.target
+PropagatesStopTo=graphical-session.target xdg-desktop-autostart.target
