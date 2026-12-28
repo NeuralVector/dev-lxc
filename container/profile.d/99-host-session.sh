@@ -4,32 +4,25 @@ if [ "$(id -u)" -ge 1000 ]; then
 
     mkdir -p "$LOCAL_RUN/pulse"
     chmod 700 "$LOCAL_RUN" "$LOCAL_RUN/pulse"
+    export XDG_RUNTIME_DIR="$LOCAL_RUN"
 
-    # Symlink Wayland compositor sockets and auto-detect WAYLAND_DISPLAY
-    detected_wayland=""
-    for wsock in "$HOST_RUN"/wayland-[0-9]*; do
-        if [ -S "$wsock" ]; then
-            wname="${wsock##*/}"
-            ln -sfn "$wsock" "$LOCAL_RUN/$wname"
-            [ -z "$detected_wayland" ] && detected_wayland="$wname"
-        fi
-    done
+    # Symlink the host Wayland socket only if the caller passed WAYLAND_DISPLAY
+    if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$HOST_RUN/$WAYLAND_DISPLAY" ]; then
+        ln -sfn "$HOST_RUN/$WAYLAND_DISPLAY" "$LOCAL_RUN/$WAYLAND_DISPLAY"
+    fi
 
     # Symlink host PipeWire and PulseAudio sockets
     [ -S "$HOST_RUN/pipewire-0" ] && ln -sfn "$HOST_RUN/pipewire-0" "$LOCAL_RUN/pipewire-0"
     [ -S "$HOST_RUN/pulse/native" ] && ln -sfn "$HOST_RUN/pulse/native" "$LOCAL_RUN/pulse/native"
-
-    export XDG_RUNTIME_DIR="$LOCAL_RUN"
-    if [ -n "$detected_wayland" ] && { [ -z "${WAYLAND_DISPLAY:-}" ] || [ ! -S "$LOCAL_RUN/${WAYLAND_DISPLAY}" ]; }; then
-        export WAYLAND_DISPLAY="$detected_wayland"
-    fi
-    export DISPLAY="${DISPLAY:-:0}"
-    export XDG_SESSION_TYPE="${XDG_SESSION_TYPE:-wayland}"
-    export EGL_PLATFORM="${EGL_PLATFORM:-wayland}"
-    export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
-    export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland,x11}"
-    export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
     [ -S "$LOCAL_RUN/pulse/native" ] && export PULSE_SERVER="unix:$LOCAL_RUN/pulse/native"
+
+    # Wayland toolkit hints only when running inside a Wayland session
+    if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        export EGL_PLATFORM="${EGL_PLATFORM:-wayland}"
+        export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+        export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland,x11}"
+        export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+    fi
 
     # Private session D-Bus routed via C++17 dual-bus router (fallback: container bus)
     if [ -S "$LOCAL_RUN/lxc-router" ]; then
@@ -47,19 +40,19 @@ if [ "$(id -u)" -ge 1000 ]; then
         alias host-dbus='DBUS_SYSTEM_BUS_ADDRESS=unix:path=/host/run/dbus/system_bus_socket'
     fi
 
-    # Push session env into container systemd --user and trigger XDG autostart
+    # Push session env into container systemd --user and trigger XDG autostart on graphical sessions
     if [ -S "$LOCAL_RUN/systemd/private" ] && command -v systemctl >/dev/null 2>&1; then
         _lxc_env=()
-        for _var in WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS XDG_CURRENT_DESKTOP; do
+        for _var in WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_ID EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS XDG_CURRENT_DESKTOP; do
             _val="${!_var-}"
             [ -n "$_val" ] && _lxc_env+=("${_var}=${_val}")
         done
         if [ "${#_lxc_env[@]}" -gt 0 ]; then
             systemctl --user set-environment "${_lxc_env[@]}" >/dev/null 2>&1 || true
         fi
-        systemctl --user start --no-block container-autostart.target >/dev/null 2>&1 || true
+        if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+            systemctl --user start --no-block container-autostart.target >/dev/null 2>&1 || true
+        fi
         unset _lxc_env _var _val
     fi
-
-    unset detected_wayland wsock wname
 fi

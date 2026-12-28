@@ -29,17 +29,23 @@ exec "${ELEVATE[@]}" bash -euo pipefail -c '
     fi
     cuser=$(lxc-attach -n "$CONTAINER" -- getent passwd "$HOST_UID" | cut -d: -f1)
 
-    env_args=(
-        "DISPLAY=$DISP"
-        "WAYLAND_DISPLAY=$WDISP"
-        "XDG_SESSION_TYPE=$XTYPE"
-        "XDG_CURRENT_DESKTOP=$XDESK"
-    )
-    [ -n "$XAUTH" ] && env_args+=("XAUTHORITY=$XAUTH")
+    env_args=()
+    preserve_list=()
+    [ -n "$DISP" ]  && { env_args+=("DISPLAY=$DISP"); preserve_list+=("DISPLAY"); }
+    [ -n "$WDISP" ] && { env_args+=("WAYLAND_DISPLAY=$WDISP"); preserve_list+=("WAYLAND_DISPLAY"); }
+    [ -n "$XTYPE" ] && { env_args+=("XDG_SESSION_TYPE=$XTYPE"); preserve_list+=("XDG_SESSION_TYPE"); }
+    [ -n "$XDESK" ] && { env_args+=("XDG_CURRENT_DESKTOP=$XDESK"); preserve_list+=("XDG_CURRENT_DESKTOP"); }
+    [ -n "$XAUTH" ] && { env_args+=("XAUTHORITY=$XAUTH"); preserve_list+=("XAUTHORITY"); }
+
+    sudo_args=(-i -u "$cuser")
+    if [ "${#preserve_list[@]}" -gt 0 ]; then
+        IFS=,
+        sudo_args=("--preserve-env=${preserve_list[*]}" "${sudo_args[@]}")
+        unset IFS
+    fi
 
     exec lxc-attach -n "$CONTAINER" -- \
         env "${env_args[@]}" \
-        sudo --preserve-env=DISPLAY,WAYLAND_DISPLAY,XAUTHORITY,XDG_SESSION_TYPE,XDG_CURRENT_DESKTOP \
-        -i -u "$cuser" "$@"
-' _ "$CONTAINER" "$HOST_UID" "${DISPLAY:-:0}" "${WAYLAND_DISPLAY:-}" \
-    "${XDG_SESSION_TYPE:-wayland}" "${XDG_CURRENT_DESKTOP:-}" "$XAUTH" "$@"
+        sudo "${sudo_args[@]}" "$@"
+' _ "$CONTAINER" "$HOST_UID" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \
+    "${XDG_SESSION_TYPE:-}" "${XDG_CURRENT_DESKTOP:-}" "$XAUTH" "$@"

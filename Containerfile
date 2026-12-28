@@ -15,6 +15,7 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         bash-completion \
         xhost \
         xdg-utils \
+        xdg-user-dirs \
         libwayland-client \
         libwayland-cursor \
         libwayland-egl \
@@ -24,4 +25,9 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         mesa-va-drivers \
         adwaita-icon-theme \
         hicolor-icon-theme \
+        python3-gobject \
+        libappindicator-gtk3 \
+        libsecret \
+        libnotify \
+        libcanberra-gtk3 \
     && dnf clean all
