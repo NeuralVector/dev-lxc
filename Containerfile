@@ -2,12 +2,12 @@ ARG RELEASE=latest
 FROM registry.fedoraproject.org/fedora:${RELEASE}
 
 RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
-    && dnf group install -y \
+    && printf '\nmax_parallel_downloads=10\n' >> /etc/dnf/dnf.conf \
+    && dnf install -y \
         --skip-broken \
         --skip-unavailable \
         --exclude='NetworkManager*,firewalld*,kernel*,dracut*,grub2*,shim*,linux-firmware*,microcode_ctl,plymouth*,selinux-policy*,systemd-resolved*' \
-        core standard base-graphical fonts multimedia printing \
-    && dnf install -y \
+        @core @standard @base-graphical @fonts @multimedia @printing \
         systemd \
         dbus-broker \
         polkit \

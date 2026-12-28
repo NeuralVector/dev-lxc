@@ -49,7 +49,11 @@ REQUIRED_FILES=(
     "container/profile.d/99-host-session.sh"
     "container/bin/host-exec"
     "container/bin/xdg-open"
+    "container/libexec/lxc-enter"
+    "container/pam.d/container-session"
     "container/bash-completion/host-exec"
+    "container/systemd/system/container-session@.service"
+    "container/systemd/system/session-.scope.d/10-delegate.conf"
     "container/systemd/user/dbus-router.service"
     "container/systemd/user/dbus-sys-router.service"
     "container/systemd/user/container-autostart.target"
@@ -194,8 +198,16 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         "$ROOTFS/usr/local/bin/host-exec"
     install -Dm755 "$SCRIPT_DIR/container/bin/xdg-open" \
         "$ROOTFS/usr/local/bin/xdg-open"
+    install -Dm755 "$SCRIPT_DIR/container/libexec/lxc-enter" \
+        "$ROOTFS/usr/local/libexec/lxc-enter"
+    install -Dm644 "$SCRIPT_DIR/container/pam.d/container-session" \
+        "$ROOTFS/etc/pam.d/container-session"
     install -Dm644 "$SCRIPT_DIR/container/bash-completion/host-exec" \
         "$ROOTFS/usr/share/bash-completion/completions/host-exec"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/system/container-session@.service" \
+        "$ROOTFS/etc/systemd/system/container-session@.service"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/system/session-.scope.d/10-delegate.conf" \
+        "$ROOTFS/etc/systemd/system/session-.scope.d/10-delegate.conf"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-router.service" \
         "$ROOTFS/etc/systemd/user/dbus-router.service"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-sys-router.service" \
@@ -266,6 +278,7 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         id -u $CUSER >/dev/null 2>&1 || useradd -m -u $HOST_UID -g $HOST_GID -G \"\$sudo_grp\" -s /bin/bash $CUSER
         loginctl enable-linger $CUSER >/dev/null 2>&1 || true
         systemctl start user@${HOST_UID}.service >/dev/null 2>&1 || true
+        systemctl enable --now container-session@${CUSER}.service >/dev/null 2>&1 || true
     " </dev/null
 
     lxc-attach -n "$CONTAINER" -- chpasswd

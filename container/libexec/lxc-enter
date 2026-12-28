@@ -1,0 +1,52 @@
+#!/bin/sh
+# Root trampoline: attaches this process into the user's persistent container
+# logind session scope so polkitd/pkexec work across all lxc-run terminals,
+# preserves live host display env vars, and execs the command as a login shell.
+set -eu
+
+CUSER="$1"
+shift
+
+PW_ENTRY="$(getent passwd "$CUSER")"
+TARGET_UID="$(printf '%s' "$PW_ENTRY" | cut -d: -f3)"
+TARGET_GID="$(printf '%s' "$PW_ENTRY" | cut -d: -f4)"
+USER_HOME="$(printf '%s' "$PW_ENTRY" | cut -d: -f6)"
+USER_SHELL="$(printf '%s' "$PW_ENTRY" | cut -d: -f7)"
+
+ANCHOR="container-session@${CUSER}.service"
+if command -v systemctl >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
+    if ! systemctl is-active --quiet "$ANCHOR"; then
+        systemctl start "$ANCHOR" >/dev/null 2>&1 || true
+    fi
+
+    SID=""
+    for _ in $(seq 1 20); do
+        MAIN_PID="$(systemctl show -p MainPID --value "$ANCHOR" 2>/dev/null || true)"
+        if [ -n "$MAIN_PID" ] && [ "$MAIN_PID" != "0" ] && [ -r "/proc/${MAIN_PID}/cgroup" ]; then
+            SID="$(sed -n 's|.*/session-\([^.]*\)\.scope.*|\1|p' "/proc/${MAIN_PID}/cgroup" | head -n1)"
+            [ -n "$SID" ] && break
+        fi
+        sleep 0.05
+    done
+
+    if [ -n "$SID" ]; then
+        busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+            org.freedesktop.systemd1.Manager AttachProcessesToUnit \
+            ssau "session-${SID}.scope" "/" 1 "$$" >/dev/null 2>&1 || true
+        export XDG_SESSION_ID="$SID"
+    fi
+fi
+
+export HOME="${USER_HOME:-/}"
+export USER="$CUSER"
+export LOGNAME="$CUSER"
+export SHELL="${USER_SHELL:-/bin/bash}"
+export XDG_RUNTIME_DIR="/run/user/${TARGET_UID}"
+
+cd "$HOME" 2>/dev/null || cd "/"
+
+if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = "bash" -o "$1" = "sh" ]; }; then
+    exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --init-groups -- "$SHELL" -l
+fi
+
+exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --init-groups -- "$SHELL" -lc 'exec "$@"' _ "$@"
