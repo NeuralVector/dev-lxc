@@ -12,6 +12,7 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         dbus-broker \
         polkit \
         lxqt-policykit \
+        glibc-langpack-en \
         flatpak-spawn \
         bash-completion \
         xhost \

@@ -9,7 +9,7 @@ User=%i
 PAMName=container-session
 Environment=XDG_SESSION_TYPE=wayland
 ExecStart=/usr/bin/sleep infinity
-KillMode=process
+KillMode=control-group
 Restart=always
 RestartSec=1s
 
