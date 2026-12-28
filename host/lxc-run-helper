@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Scoped root helper for passwordless LXC container entry via pkexec + polkit.
+# Strictly derives the target UID from PKEXEC_UID/SUDO_UID (never caller args)
+# and only allows starting and attaching to an existing LXC container via lxc-enter.
+set -euo pipefail
+
+[ "$(id -u)" -eq 0 ] || { echo "Error: lxc-run-helper must run as root." >&2; exit 1; }
+
+HOST_UID="${PKEXEC_UID:-${SUDO_UID:-}}"
+if ! [[ "$HOST_UID" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: refusing to run without a valid non-root caller UID." >&2
+    exit 1
+fi
+
+CONTAINER="${1:?usage: lxc-run-helper <container> <display> <wayland> <xtype> <xdesk> <xauth> <hsid> [cmd...]}"
+DISP="${2:-}"
+WDISP="${3:-}"
+XTYPE="${4:-}"
+XDESK="${5:-}"
+XAUTH="${6:-}"
+HSID="${7:-}"
+shift 7
+
+if ! [[ "$CONTAINER" =~ ^[A-Za-z0-9._-]+$ ]] || [ ! -f "/var/lib/lxc/${CONTAINER}/config" ]; then
+    echo "Error: invalid or unknown container '${CONTAINER}'." >&2
+    exit 1
+fi
+
+if ! /usr/bin/lxc-info -n "$CONTAINER" -s | grep -q "RUNNING"; then
+    /usr/bin/lxc-start -n "$CONTAINER"
+    for _ in $(seq 1 50); do
+        /usr/bin/lxc-attach -n "$CONTAINER" -- test -S "/run/user/${HOST_UID}/lxc-router" 2>/dev/null && break
+        sleep 0.1
+    done
+fi
+
+cuser="$(/usr/bin/lxc-attach -n "$CONTAINER" -- getent passwd "$HOST_UID" | cut -d: -f1)"
+if [ -z "$cuser" ]; then
+    echo "Error: UID ${HOST_UID} not found in container '${CONTAINER}'." >&2
+    exit 1
+fi
+
+env_args=()
+[ -n "${TERM:-}" ] && env_args+=("TERM=$TERM")
+[ -n "$DISP" ]     && env_args+=("DISPLAY=$DISP")
+[ -n "$WDISP" ]    && env_args+=("WAYLAND_DISPLAY=$WDISP")
+[ -n "$XTYPE" ]    && env_args+=("XDG_SESSION_TYPE=$XTYPE")
+[ -n "$XDESK" ]    && env_args+=("XDG_CURRENT_DESKTOP=$XDESK")
+[ -n "$XAUTH" ]    && env_args+=("XAUTHORITY=$XAUTH")
+[ -n "$HSID" ]     && env_args+=("HOST_SESSION_ID=$HSID")
+
+exec /usr/bin/lxc-attach -n "$CONTAINER" -- \
+    env "${env_args[@]}" \
+    /usr/local/libexec/lxc-enter "$cuser" "$@"

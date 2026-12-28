@@ -1,6 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+CONTAINER="${1:?usage: lxc-run <container> [command...]}"
+shift
+[ $# -eq 0 ] && set -- bash
+
+XAUTH="${XAUTHORITY:+/host${XAUTHORITY}}"
+HELPER="/usr/local/libexec/lxc-run-helper"
+
+if [ -x "$HELPER" ]; then
+    if command -v pkexec >/dev/null 2>&1; then
+        exec pkexec "$HELPER" \
+            "$CONTAINER" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \
+            "${XDG_SESSION_TYPE:-}" "${XDG_CURRENT_DESKTOP:-}" \
+            "$XAUTH" "${XDG_SESSION_ID:-}" "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        exec sudo "$HELPER" \
+            "$CONTAINER" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \
+            "${XDG_SESSION_TYPE:-}" "${XDG_CURRENT_DESKTOP:-}" \
+            "$XAUTH" "${XDG_SESSION_ID:-}" "$@"
+    else
+        echo "Error: neither pkexec nor sudo found." >&2; exit 1
+    fi
+fi
+
+# Fallback when lxc-run-helper is not installed
 if command -v sudo >/dev/null 2>&1; then
     ELEVATE=(sudo)
 elif command -v pkexec >/dev/null 2>&1; then
@@ -9,13 +33,7 @@ else
     echo "Error: neither sudo nor pkexec found." >&2; exit 1
 fi
 
-CONTAINER="${1:?usage: lxc-run <container> [command...]}"
-shift
-[ $# -eq 0 ] && set -- bash
-
 HOST_UID="$(id -u)"
-XAUTH="${XAUTHORITY:+/host${XAUTHORITY}}"
-
 exec "${ELEVATE[@]}" bash -euo pipefail -c '
     CONTAINER="$1" HOST_UID="$2" DISP="$3" WDISP="$4" XTYPE="$5" XDESK="$6" XAUTH="$7" HSID="$8"
     shift 8

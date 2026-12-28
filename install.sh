@@ -45,6 +45,8 @@ REQUIRED_FILES=(
     "host/lxc-dbus-proxy.service"
     "host/lxc-sys-dbus-proxy.service"
     "host/lxc-run"
+    "host/lxc-run-helper"
+    "host/polkit/50-lxc-run.rules"
     "container/tmpfiles.d/host-links.conf"
     "container/environment.d/10-user-path.conf"
     "container/profile.d/99-host-session.sh"
@@ -178,6 +180,9 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
     mkdir -p "$ROOTFS"
     tar --numeric-owner --no-xattrs -xpf "$ROOTFS_TAR" -C "$ROOTFS"
     command -v chcon >/dev/null 2>&1 && chcon -R -h -t usr_t "$ROOTFS" >/dev/null 2>&1 || true
+
+    install -Dm755 "$SCRIPT_DIR/host/lxc-run-helper" /usr/local/libexec/lxc-run-helper
+    install -Dm644 "$SCRIPT_DIR/host/polkit/50-lxc-run.rules" /etc/polkit-1/rules.d/50-lxc-run.rules
 
     install -Dm644 "$TMP_BASE_CONF" "$LXC_DIR/config"
     install -Dm644 "$TMP_WORK_CONF" "$LXC_DIR/work.conf"
