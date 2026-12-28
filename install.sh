@@ -46,6 +46,7 @@ REQUIRED_FILES=(
     "host/lxc-sys-dbus-proxy.service"
     "host/lxc-run"
     "container/tmpfiles.d/host-links.conf"
+    "container/environment.d/10-user-path.conf"
     "container/profile.d/99-host-session.sh"
     "container/bin/host-exec"
     "container/bin/xdg-open"
@@ -54,9 +55,12 @@ REQUIRED_FILES=(
     "container/bash-completion/host-exec"
     "container/systemd/system/container-session@.service"
     "container/systemd/system/session-.scope.d/10-delegate.conf"
+    "container/xdg-desktop-portal/portals.conf"
     "container/systemd/user/dbus-router.service"
     "container/systemd/user/dbus-sys-router.service"
     "container/systemd/user/container-autostart.target"
+    "container/systemd/user/xdg-desktop-portal.service.d/10-container-bus.conf"
+    "container/systemd/user/xdg-desktop-portal-gtk.service.d/10-container-bus.conf"
     "dbus-router/dbus-router.cpp"
 )
 
@@ -192,6 +196,8 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
     # Install container config and systemd user units
     install -Dm644 "$SCRIPT_DIR/container/tmpfiles.d/host-links.conf" \
         "$ROOTFS/etc/tmpfiles.d/host-links.conf"
+    install -Dm644 "$SCRIPT_DIR/container/environment.d/10-user-path.conf" \
+        "$ROOTFS/etc/environment.d/10-user-path.conf"
     install -Dm755 "$SCRIPT_DIR/container/profile.d/99-host-session.sh" \
         "$ROOTFS/etc/profile.d/99-host-session.sh"
     install -Dm755 "$SCRIPT_DIR/container/bin/host-exec" \
@@ -212,8 +218,14 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         "$ROOTFS/etc/systemd/user/dbus-router.service"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-sys-router.service" \
         "$ROOTFS/etc/systemd/user/dbus-sys-router.service"
+    install -Dm644 "$SCRIPT_DIR/container/xdg-desktop-portal/portals.conf" \
+        "$ROOTFS/etc/xdg-desktop-portal/portals.conf"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/container-autostart.target" \
         "$ROOTFS/etc/systemd/user/container-autostart.target"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/user/xdg-desktop-portal.service.d/10-container-bus.conf" \
+        "$ROOTFS/etc/systemd/user/xdg-desktop-portal.service.d/10-container-bus.conf"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/user/xdg-desktop-portal-gtk.service.d/10-container-bus.conf" \
+        "$ROOTFS/etc/systemd/user/xdg-desktop-portal-gtk.service.d/10-container-bus.conf"
     install -Dm644 "$SCRIPT_DIR/container/systemd/system/console-getty.service.d/override.conf" \
         "$ROOTFS/etc/systemd/system/console-getty.service.d/override.conf"
 

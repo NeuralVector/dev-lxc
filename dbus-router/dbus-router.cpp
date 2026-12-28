@@ -98,11 +98,14 @@ struct RoutingRules {
         "org.freedesktop.secrets",
         "org.freedesktop.ScreenSaver",
         "org.kde.StatusNotifierWatcher",
+        "org.freedesktop.StatusNotifierWatcher",
         "org.freedesktop.Flatpak.*",
     };
 
     std::vector<std::string> host_own = {
         "org.mpris.MediaPlayer2.*",
+        "org.freedesktop.StatusNotifierItem-*",
+        "org.kde.StatusNotifierItem-*",
     };
 
     static bool match_rule(const std::string& pattern, const std::string& name) {
@@ -115,6 +118,12 @@ struct RoutingRules {
                 name[prefix.size()] == '.') {
                 return true;
             }
+            return false;
+        }
+        if (!pattern.empty() && pattern.back() == '*') {
+            std::string prefix = pattern.substr(0, pattern.size() - 1);
+            return name.size() >= prefix.size() &&
+                   name.compare(0, prefix.size(), prefix) == 0;
         }
         return false;
     }
@@ -1264,6 +1273,20 @@ private:
         return ok;
     }
 
+    bool is_container_portal_call(const Message& msg) {
+        if (msg.destination != "org.freedesktop.portal.Desktop") return false;
+        if (msg.interface == "org.freedesktop.portal.FileChooser") return true;
+        if (msg.interface == "org.freedesktop.DBus.Properties" &&
+            extract_first_string_arg(msg) == "org.freedesktop.portal.FileChooser") {
+            return true;
+        }
+        if (msg.interface == "org.freedesktop.portal.Request") {
+            std::lock_guard<std::mutex> lk(mu_);
+            return container_portal_requests_.count(msg.path) > 0;
+        }
+        return false;
+    }
+
     bool dispatch_client_message(const Message& msg) {
         if (msg.type == kTypeSignal) {
             return dispatch_signal(msg);
@@ -1271,6 +1294,14 @@ private:
 
         if (msg.destination == "org.freedesktop.DBus") {
             return handle_dbus_management(msg);
+        }
+
+        if (is_container_portal_call(msg)) {
+            if (msg.type == kTypeMethodCall && msg.interface == "org.freedesktop.portal.FileChooser") {
+                std::lock_guard<std::mutex> lk(mu_);
+                container_portal_pending_.insert(msg.serial);
+            }
+            return write_message(container_fd_, msg);
         }
 
         if (route_destination(msg.destination) == Target::Host) {
@@ -1374,9 +1405,14 @@ private:
             if (take_merge(from, msg)) return true;
 
             if (from == Target::Container) {
-                if (msg->type == kTypeMethodReturn) {
+                if (msg->type == kTypeMethodReturn || msg->type == kTypeError) {
                     std::unique_lock<std::mutex> lk(mu_);
-                    if (container_hello_serial_ != 0 && msg->reply_serial == container_hello_serial_) {
+                    if (container_portal_pending_.erase(msg->reply_serial) > 0 && msg->type == kTypeMethodReturn) {
+                        std::string req_path = extract_first_string_arg(*msg);
+                        if (!req_path.empty()) container_portal_requests_.insert(std::move(req_path));
+                    }
+                    if (msg->type == kTypeMethodReturn &&
+                        container_hello_serial_ != 0 && msg->reply_serial == container_hello_serial_) {
                         container_hello_serial_ = 0;
                         container_portal_token_ = unique_name_to_portal_token(extract_first_string_arg(*msg));
                         // Ensure host Hello has finished before client sees its unique name
@@ -1507,6 +1543,8 @@ private:
     std::unordered_map<uint32_t, HostPending>                 host_pending_;
     std::unordered_map<uint32_t, std::unique_ptr<MergeState>> merges_;
     std::unordered_set<std::string>                           host_unique_names_;
+    std::unordered_set<uint32_t>                              container_portal_pending_;
+    std::unordered_set<std::string>                           container_portal_requests_;
 };
 
 // ---------------------------------------------------------------------------
