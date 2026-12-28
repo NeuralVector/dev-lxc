@@ -48,5 +48,4 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         adwaita-cursor-theme \
         hicolor-icon-theme \
         sound-theme-freedesktop \
-    && sed -i '/^OnlyShowIn=/d' /etc/xdg/autostart/lxqt-policykit-agent.desktop \
     && dnf clean all

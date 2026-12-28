@@ -44,7 +44,46 @@ if [ "$(id -u)" -ge 1000 ]; then
     if [ -S "$LOCAL_RUN/systemd/private" ] && command -v systemctl >/dev/null 2>&1; then
         _lxc_env=()
         _lxc_vars=(PATH PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS)
+        _lxc_update_graphical=0
+        _lxc_restart_autostart=0
+
         if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+            _lxc_sock=""
+            if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$HOST_RUN/$WAYLAND_DISPLAY" ]; then
+                _lxc_sock="$HOST_RUN/$WAYLAND_DISPLAY"
+            elif [ -n "${DISPLAY:-}" ]; then
+                _lxc_sock="/tmp/.X11-unix/X${DISPLAY#:}"
+                _lxc_sock="${_lxc_sock%%.*}"
+            fi
+            _lxc_cur_id=""
+            [ -n "$_lxc_sock" ] && [ -S "$_lxc_sock" ] && _lxc_cur_id="$(stat -c '%i:%Z' "$_lxc_sock" 2>/dev/null || true)"
+
+            _lxc_stamp="$LOCAL_RUN/lxc-graphical-session-id"
+            _lxc_prev_sock=""
+            _lxc_prev_id=""
+            if [ -r "$_lxc_stamp" ]; then
+                IFS='|' read -r _lxc_prev_sock _lxc_prev_id < "$_lxc_stamp" || true
+            fi
+
+            # Check whether the previously anchored host display socket is still alive
+            _lxc_prev_alive=0
+            if [ -n "$_lxc_prev_sock" ] && [ -n "$_lxc_prev_id" ] && [ -S "$_lxc_prev_sock" ]; then
+                _lxc_prev_now="$(stat -c '%i:%Z' "$_lxc_prev_sock" 2>/dev/null || true)"
+                [ "$_lxc_prev_now" = "$_lxc_prev_id" ] && _lxc_prev_alive=1
+            fi
+
+            if [ "$_lxc_prev_alive" -eq 0 ]; then
+                # First graphical login or previous host graphical session ended (logout/re-login)
+                _lxc_update_graphical=1
+                _lxc_restart_autostart=1
+                [ -n "$_lxc_sock" ] && [ -n "$_lxc_cur_id" ] && printf '%s|%s\n' "$_lxc_sock" "$_lxc_cur_id" > "$_lxc_stamp" 2>/dev/null || true
+            elif [ "$_lxc_sock" = "$_lxc_prev_sock" ]; then
+                # Same active host graphical session: keep env in sync without restarting autostart
+                _lxc_update_graphical=1
+            fi
+        fi
+
+        if [ "$_lxc_update_graphical" -eq 1 ]; then
             _lxc_vars+=(WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_ID EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT XDG_CURRENT_DESKTOP)
         fi
         for _var in "${_lxc_vars[@]}"; do
@@ -54,24 +93,11 @@ if [ "$(id -u)" -ge 1000 ]; then
         if [ "${#_lxc_env[@]}" -gt 0 ]; then
             systemctl --user set-environment "${_lxc_env[@]}" >/dev/null 2>&1 || true
         fi
-        if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-            _lxc_display_id=""
-            if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$HOST_RUN/$WAYLAND_DISPLAY" ]; then
-                _lxc_display_id="$(stat -c '%i:%Z' "$HOST_RUN/$WAYLAND_DISPLAY" 2>/dev/null || printf '%s' "$WAYLAND_DISPLAY")"
-            elif [ -n "${DISPLAY:-}" ]; then
-                _lxc_x11="/tmp/.X11-unix/X${DISPLAY#:}"
-                _lxc_x11="${_lxc_x11%%.*}"
-                _lxc_display_id="$(stat -c '%i:%Z' "$_lxc_x11" 2>/dev/null || printf '%s' "$DISPLAY")"
-            fi
-            _lxc_stamp="$LOCAL_RUN/lxc-graphical-session-id"
-            _lxc_prev="$(cat "$_lxc_stamp" 2>/dev/null || true)"
-            if [ -n "$_lxc_display_id" ] && [ "$_lxc_display_id" != "$_lxc_prev" ]; then
-                printf '%s\n' "$_lxc_display_id" > "$_lxc_stamp" 2>/dev/null || true
-                systemctl --user restart --no-block container-autostart.target >/dev/null 2>&1 || true
-            else
-                systemctl --user start --no-block container-autostart.target >/dev/null 2>&1 || true
-            fi
+        if [ "$_lxc_restart_autostart" -eq 1 ]; then
+            systemctl --user restart --no-block container-autostart.target >/dev/null 2>&1 || true
+        elif [ "$_lxc_update_graphical" -eq 1 ]; then
+            systemctl --user start --no-block container-autostart.target >/dev/null 2>&1 || true
         fi
-        unset _lxc_env _lxc_vars _var _val _lxc_display_id _lxc_x11 _lxc_stamp _lxc_prev
+        unset _lxc_env _lxc_vars _var _val _lxc_update_graphical _lxc_restart_autostart _lxc_sock _lxc_cur_id _lxc_stamp _lxc_prev_sock _lxc_prev_id _lxc_prev_alive _lxc_prev_now
     fi
 fi

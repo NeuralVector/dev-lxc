@@ -17,8 +17,8 @@ HOST_UID="$(id -u)"
 XAUTH="${XAUTHORITY:+/host${XAUTHORITY}}"
 
 exec "${ELEVATE[@]}" bash -euo pipefail -c '
-    CONTAINER="$1" HOST_UID="$2" DISP="$3" WDISP="$4" XTYPE="$5" XDESK="$6" XAUTH="$7"
-    shift 7
+    CONTAINER="$1" HOST_UID="$2" DISP="$3" WDISP="$4" XTYPE="$5" XDESK="$6" XAUTH="$7" HSID="$8"
+    shift 8
 
     if ! lxc-info -n "$CONTAINER" -s | grep -q "RUNNING"; then
         lxc-start -n "$CONTAINER"
@@ -35,9 +35,10 @@ exec "${ELEVATE[@]}" bash -euo pipefail -c '
     [ -n "$XTYPE" ] && env_args+=("XDG_SESSION_TYPE=$XTYPE")
     [ -n "$XDESK" ] && env_args+=("XDG_CURRENT_DESKTOP=$XDESK")
     [ -n "$XAUTH" ] && env_args+=("XAUTHORITY=$XAUTH")
+    [ -n "$HSID" ]  && env_args+=("HOST_SESSION_ID=$HSID")
 
     exec lxc-attach -n "$CONTAINER" -- \
         env "${env_args[@]}" \
         /usr/local/libexec/lxc-enter "$cuser" "$@"
 ' _ "$CONTAINER" "$HOST_UID" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \
-    "${XDG_SESSION_TYPE:-}" "${XDG_CURRENT_DESKTOP:-}" "$XAUTH" "$@"
+    "${XDG_SESSION_TYPE:-}" "${XDG_CURRENT_DESKTOP:-}" "$XAUTH" "${XDG_SESSION_ID:-}" "$@"

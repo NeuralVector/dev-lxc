@@ -1,7 +1,7 @@
 #!/bin/sh
-# Root trampoline: attaches this process into the user's persistent container
-# logind session scope so polkitd/pkexec work across all lxc-run terminals,
-# preserves live host display env vars, and execs the command as a login shell.
+# Root trampoline: mirrors each host logind session (HOST_SESSION_ID) to its own
+# container logind session scope with a per-session polkit agent, preserves live
+# host display env vars, and execs the command as a login shell.
 set -eu
 
 CUSER="$1"
@@ -13,14 +13,45 @@ TARGET_GID="$(printf '%s' "$PW_ENTRY" | cut -d: -f4)"
 USER_HOME="$(printf '%s' "$PW_ENTRY" | cut -d: -f6)"
 USER_SHELL="$(printf '%s' "$PW_ENTRY" | cut -d: -f7)"
 
-ANCHOR="container-session@${CUSER}.service"
-if command -v systemctl >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
+HOST_SID="$(printf '%s' "${HOST_SESSION_ID:-default}" | tr -cd 'A-Za-z0-9._-')"
+[ -n "$HOST_SID" ] || HOST_SID="default"
+
+ANCHOR="container-session-${CUSER}-${HOST_SID}.service"
+if command -v systemctl >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
     if ! systemctl is-active --quiet "$ANCHOR"; then
-        systemctl start "$ANCHOR" >/dev/null 2>&1 || true
+        systemctl reset-failed "$ANCHOR" >/dev/null 2>&1 || true
+
+        SESSION_TYPE="${XDG_SESSION_TYPE:-}"
+        if [ -z "$SESSION_TYPE" ]; then
+            if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+                SESSION_TYPE="wayland"
+            elif [ -n "${DISPLAY:-}" ]; then
+                SESSION_TYPE="x11"
+            else
+                SESSION_TYPE="tty"
+            fi
+        fi
+
+        systemd-run --no-block \
+            --unit="$ANCHOR" \
+            --description="Container logind session for ${CUSER} (host session ${HOST_SID})" \
+            -p "User=${CUSER}" \
+            -p "PAMName=container-session" \
+            -p "Type=simple" \
+            -p "KillMode=control-group" \
+            -p "CollectMode=inactive-or-failed" \
+            -p "After=systemd-logind.service systemd-user-sessions.service" \
+            -p "Requires=systemd-logind.service" \
+            -E "XDG_SESSION_TYPE=${SESSION_TYPE}" \
+            -E "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" \
+            -E "DISPLAY=${DISPLAY:-}" \
+            -E "XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-}" \
+            -E "XAUTHORITY=${XAUTHORITY:-}" \
+            /usr/local/libexec/lxc-session-anchor >/dev/null 2>&1 || true
     fi
 
     SID=""
-    for _ in $(seq 1 20); do
+    for _ in $(seq 1 30); do
         MAIN_PID="$(systemctl show -p MainPID --value "$ANCHOR" 2>/dev/null || true)"
         if [ -n "$MAIN_PID" ] && [ "$MAIN_PID" != "0" ] && [ -r "/proc/${MAIN_PID}/cgroup" ]; then
             SID="$(sed -n 's|.*/session-\([^.]*\)\.scope.*|\1|p' "/proc/${MAIN_PID}/cgroup" | head -n1)"

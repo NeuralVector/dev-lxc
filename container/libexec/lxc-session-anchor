@@ -1,0 +1,30 @@
+#!/bin/sh
+# Per-host-session logind anchor: keeps this container logind session alive and,
+# on graphical sessions, runs lxqt-policykit-agent bound to this session's
+# XDG_SESSION_ID and Wayland/X11 display (exiting cleanly when the compositor dies).
+set -eu
+
+UID_NUM="$(id -u)"
+HOST_RUN="/host/run/user/${UID_NUM}"
+LOCAL_RUN="/run/user/${UID_NUM}"
+
+mkdir -p "$LOCAL_RUN"
+chmod 700 "$LOCAL_RUN"
+export XDG_RUNTIME_DIR="$LOCAL_RUN"
+
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${HOST_RUN}/${WAYLAND_DISPLAY}" ]; then
+    ln -sfn "${HOST_RUN}/${WAYLAND_DISPLAY}" "${LOCAL_RUN}/${WAYLAND_DISPLAY}"
+    export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+fi
+
+if [ -S "${LOCAL_RUN}/lxc-router" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=${LOCAL_RUN}/lxc-router"
+elif [ -S "${LOCAL_RUN}/bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=${LOCAL_RUN}/bus"
+fi
+
+if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && [ -x /usr/libexec/lxqt-policykit-agent ]; then
+    exec /usr/libexec/lxqt-policykit-agent
+fi
+
+exec /usr/bin/sleep infinity
