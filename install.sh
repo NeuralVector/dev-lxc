@@ -70,8 +70,6 @@ for rel in "${REQUIRED_FILES[@]}"; do
     [ -f "$SCRIPT_DIR/$rel" ] || { echo "Error: missing required file '$rel'." >&2; exit 1; }
 done
 
-HOST_UID="$(id -u)"
-HOST_GID="$(id -g)"
 HOST_MNT="$([ -d /var/mnt ] && echo /var/mnt || echo /mnt)"
 HOST_MNT_REL="${HOST_MNT#/}"
 
@@ -91,18 +89,6 @@ fi
 default_container="${CONTAINER:-work}"
 read -rp "Container name [$default_container]: " input_container
 CONTAINER="${input_container:-$default_container}"
-
-default_user="${CUSER:-workuser}"
-read -rp "Container username [$default_user]: " input_user
-CUSER="${input_user:-$default_user}"
-
-# Prompt for container user password once before elevating
-while true; do
-    read -rsp "Password for container user '$CUSER': " CPASS; echo
-    read -rsp "Confirm password: " CPASS2; echo
-    [ -n "$CPASS" ] && [ "$CPASS" = "$CPASS2" ] && break
-    echo "Passwords empty or do not match, try again." >&2
-done
 
 TMP_DIR="$(mktemp -d)"
 EXPORT_CID=""
@@ -139,14 +125,14 @@ elif [ -x "$SCRIPT_DIR/dbus-router/dbus-router" ] && [ "$SCRIPT_DIR/dbus-router/
 fi
 
 IMAGE_TAG="localhost/dev-lxc:fedora-${RELEASE}"
-echo "1/4 Building rootfs image ($IMAGE_TAG)..."
+echo "1/3 Building rootfs image ($IMAGE_TAG)..."
 podman build \
     --build-arg "RELEASE=${RELEASE}" \
     -t "$IMAGE_TAG" \
     -f "$SCRIPT_DIR/Containerfile" \
     "$SCRIPT_DIR"
 
-echo "2/4 Exporting rootfs archive..."
+echo "2/3 Exporting rootfs archive..."
 EXPORT_CID="$(podman create "$IMAGE_TAG" /bin/true)"
 if command -v zstd >/dev/null 2>&1; then
     ROOTFS_TAR="$TMP_DIR/rootfs.tar.zst"
@@ -158,17 +144,10 @@ fi
 podman rm -f "$EXPORT_CID" >/dev/null
 EXPORT_CID=""
 
-echo "3/4 Installing host D-Bus proxy services and lxc-run..."
-install -Dm644 "$SCRIPT_DIR/host/lxc-dbus-proxy.service" "$HOME/.config/systemd/user/lxc-dbus-proxy.service"
-install -Dm644 "$SCRIPT_DIR/host/lxc-sys-dbus-proxy.service" "$HOME/.config/systemd/user/lxc-sys-dbus-proxy.service"
-install -Dm755 "$SCRIPT_DIR/host/lxc-run" "$HOME/.local/bin/lxc-run"
-systemctl --user daemon-reload
-systemctl --user enable --now lxc-dbus-proxy.service lxc-sys-dbus-proxy.service
-
-echo "4/4 Elevating once (${ELEVATE[0]}) to create and provision '$CONTAINER' (fedora:$RELEASE)..."
-printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
-    SCRIPT_DIR="$1" CONTAINER="$2" CUSER="$3" HOST_UID="$4" HOST_GID="$5"
-    TMP_BASE_CONF="$6" TMP_WORK_CONF="$7" ROUTER_BIN="$8" ROOTFS_TAR="$9"
+echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONTAINER' (fedora:$RELEASE)..."
+"${ELEVATE[@]}" bash -euo pipefail -c '
+    SCRIPT_DIR="$1" CONTAINER="$2"
+    TMP_BASE_CONF="$3" TMP_WORK_CONF="$4" ROUTER_BIN="$5" ROOTFS_TAR="$6"
     LXC_DIR="/var/lib/lxc/$CONTAINER"
     ROOTFS="$LXC_DIR/rootfs"
 
@@ -181,8 +160,15 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
     tar --numeric-owner --no-xattrs -xpf "$ROOTFS_TAR" -C "$ROOTFS"
     command -v chcon >/dev/null 2>&1 && chcon -R -h -t usr_t "$ROOTFS" >/dev/null 2>&1 || true
 
+    # Install global host launcher, polkit rule, and multi-user D-Bus proxy units
+    install -Dm755 "$SCRIPT_DIR/host/lxc-run" /usr/local/bin/lxc-run
     install -Dm755 "$SCRIPT_DIR/host/lxc-run-helper" /usr/local/libexec/lxc-run-helper
     install -Dm644 "$SCRIPT_DIR/host/polkit/50-lxc-run.rules" /etc/polkit-1/rules.d/50-lxc-run.rules
+    install -Dm644 "$SCRIPT_DIR/host/lxc-dbus-proxy.service" /etc/systemd/user/lxc-dbus-proxy.service
+    install -Dm644 "$SCRIPT_DIR/host/lxc-sys-dbus-proxy.service" /etc/systemd/user/lxc-sys-dbus-proxy.service
+    mkdir -p /etc/systemd/user/graphical-session.target.wants
+    ln -sfn ../lxc-dbus-proxy.service /etc/systemd/user/graphical-session.target.wants/lxc-dbus-proxy.service
+    ln -sfn ../lxc-sys-dbus-proxy.service /etc/systemd/user/graphical-session.target.wants/lxc-sys-dbus-proxy.service
 
     install -Dm644 "$TMP_BASE_CONF" "$LXC_DIR/config"
     install -Dm644 "$TMP_WORK_CONF" "$LXC_DIR/work.conf"
@@ -242,7 +228,6 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         "$ROOTFS/etc/systemd/system/getty.target.wants/console-getty.service"
     ln -sfn ../dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-router.service"
     ln -sfn ../dbus-sys-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-sys-router.service"
-    touch "$ROOTFS/var/lib/systemd/linger/$CUSER"
 
     # Install dbus-router binary (or source for in-container build fallback)
     if [ -n "$ROUTER_BIN" ] && [ -f "$ROUTER_BIN" ]; then
@@ -287,18 +272,15 @@ printf '%s:%s\n' "$CUSER" "$CPASS" | "${ELEVATE[@]}" bash -euo pipefail -c '
         fi
     fi
 
-    lxc-attach -n "$CONTAINER" -- bash -c "
-        existing=\$(getent passwd $HOST_UID | cut -d: -f1 || true)
-        [ -n \"\$existing\" ] && [ \"\$existing\" != \"$CUSER\" ] && userdel -r \"\$existing\"
-        getent group $HOST_GID >/dev/null || groupadd -g $HOST_GID $CUSER
-        sudo_grp=\$(getent group wheel >/dev/null && echo wheel || echo sudo)
-        id -u $CUSER >/dev/null 2>&1 || useradd -m -u $HOST_UID -g $HOST_GID -G \"\$sudo_grp\" -s /bin/bash $CUSER
-        loginctl enable-linger $CUSER >/dev/null 2>&1 || true
-        systemctl start user@${HOST_UID}.service >/dev/null 2>&1 || true
-    " </dev/null
-
-    lxc-attach -n "$CONTAINER" -- chpasswd
-' _ "$SCRIPT_DIR" "$CONTAINER" "$CUSER" "$HOST_UID" "$HOST_GID" \
+' _ "$SCRIPT_DIR" "$CONTAINER" \
     "$TMP_BASE_CONF" "$TMP_WORK_CONF" "$ROUTER_BIN" "$ROOTFS_TAR"
+
+# Start host D-Bus proxies for the current session (and clean up legacy per-user copies)
+rm -f "$HOME/.config/systemd/user/lxc-dbus-proxy.service" \
+      "$HOME/.config/systemd/user/lxc-sys-dbus-proxy.service" \
+      "$HOME/.config/systemd/user/graphical-session.target.wants/lxc-dbus-proxy.service" \
+      "$HOME/.config/systemd/user/graphical-session.target.wants/lxc-sys-dbus-proxy.service"
+systemctl --user daemon-reload
+systemctl --user start lxc-dbus-proxy.service lxc-sys-dbus-proxy.service
 
 echo "Done. Run: lxc-run $CONTAINER"

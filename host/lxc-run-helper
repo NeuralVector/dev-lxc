@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Scoped root helper for passwordless LXC container entry via pkexec + polkit.
-# Strictly derives the target UID from PKEXEC_UID/SUDO_UID (never caller args)
-# and only allows starting and attaching to an existing LXC container via lxc-enter.
+# Strictly derives the target UID from PKEXEC_UID/SUDO_UID (never caller args),
+# auto-imports the host user's account on first entry if that UID does not yet
+# exist in the container, and attaches via lxc-enter.
 set -euo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "Error: lxc-run-helper must run as root." >&2; exit 1; }
 
 HOST_UID="${PKEXEC_UID:-${SUDO_UID:-}}"
-if ! [[ "$HOST_UID" =~ ^[1-9][0-9]*$ ]]; then
-    echo "Error: refusing to run without a valid non-root caller UID." >&2
+if ! [[ "$HOST_UID" =~ ^[0-9]+$ ]] || [ "$HOST_UID" -lt 1000 ] || [ "$HOST_UID" -gt 60000 ]; then
+    echo "Error: refusing to run for non-human UID '${HOST_UID}' (allowed: 1000-60000)." >&2
     exit 1
 fi
 
@@ -29,15 +30,63 @@ fi
 if ! /usr/bin/lxc-info -n "$CONTAINER" -s | grep -q "RUNNING"; then
     /usr/bin/lxc-start -n "$CONTAINER"
     for _ in $(seq 1 50); do
-        /usr/bin/lxc-attach -n "$CONTAINER" -- test -S "/run/user/${HOST_UID}/lxc-router" 2>/dev/null && break
+        /usr/bin/lxc-attach -n "$CONTAINER" -- test -S /run/dbus/system_bus_socket 2>/dev/null && break
         sleep 0.1
     done
 fi
 
-cuser="$(/usr/bin/lxc-attach -n "$CONTAINER" -- getent passwd "$HOST_UID" | cut -d: -f1)"
+cuser="$(/usr/bin/lxc-attach -n "$CONTAINER" -- getent passwd "$HOST_UID" | cut -d: -f1 || true)"
+
 if [ -z "$cuser" ]; then
-    echo "Error: UID ${HOST_UID} not found in container '${CONTAINER}'." >&2
-    exit 1
+    host_entry="$(getent passwd "$HOST_UID" || true)"
+    if [ -z "$host_entry" ]; then
+        echo "Error: host UID ${HOST_UID} not found in passwd." >&2
+        exit 1
+    fi
+    IFS=':' read -r host_user _ _ host_gid host_gecos _ host_shell <<< "$host_entry"
+    host_hash="$(getent shadow "$host_user" 2>/dev/null | cut -d: -f2 || true)"
+
+    is_admin=0
+    if id -nG "$host_user" 2>/dev/null | grep -qwE 'wheel|sudo'; then
+        is_admin=1
+    fi
+
+    echo "Provisioning container account '${host_user}' (UID ${HOST_UID}) in '${CONTAINER}'..." >&2
+    /usr/bin/lxc-attach -n "$CONTAINER" -- bash -euo pipefail -c '
+        cuser="$1" cuid="$2" cgid="$3" cgecos="$4" cshell="$5" is_admin="$6"
+        [ -x "$cshell" ] || cshell="/bin/bash"
+        getent group "$cgid" >/dev/null || groupadd -g "$cgid" "$cuser"
+        extra_grp=""
+        if [ "$is_admin" -eq 1 ]; then
+            if getent group wheel >/dev/null; then
+                extra_grp="wheel"
+            elif getent group sudo >/dev/null; then
+                extra_grp="sudo"
+            fi
+        fi
+        if [ -n "$extra_grp" ]; then
+            useradd -m -u "$cuid" -g "$cgid" -G "$extra_grp" -c "$cgecos" -s "$cshell" "$cuser"
+        else
+            useradd -m -u "$cuid" -g "$cgid" -c "$cgecos" -s "$cshell" "$cuser"
+        fi
+        loginctl enable-linger "$cuser" >/dev/null 2>&1 || true
+        systemctl start "user@${cuid}.service" >/dev/null 2>&1 || true
+    ' _ "$host_user" "$HOST_UID" "$host_gid" "$host_gecos" "$host_shell" "$is_admin"
+
+    if [ -n "$host_hash" ]; then
+        printf '%s:%s\n' "$host_user" "$host_hash" | /usr/bin/lxc-attach -n "$CONTAINER" -- chpasswd -e
+    fi
+
+    cuser="$host_user"
+fi
+
+# Ensure user manager and session D-Bus router are up for this UID
+if ! /usr/bin/lxc-attach -n "$CONTAINER" -- test -S "/run/user/${HOST_UID}/lxc-router" 2>/dev/null; then
+    /usr/bin/lxc-attach -n "$CONTAINER" -- systemctl start "user@${HOST_UID}.service" >/dev/null 2>&1 || true
+    for _ in $(seq 1 50); do
+        /usr/bin/lxc-attach -n "$CONTAINER" -- test -S "/run/user/${HOST_UID}/lxc-router" 2>/dev/null && break
+        sleep 0.1
+    done
 fi
 
 env_args=()

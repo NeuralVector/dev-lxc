@@ -48,12 +48,23 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
     else
         echo "    Container '\''$CONTAINER'\'' not found, skipping."
     fi
+    if [ -z "$(find /var/lib/lxc -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
+        rm -f /usr/local/bin/lxc-run \
+              /usr/local/libexec/lxc-run-helper \
+              /etc/polkit-1/rules.d/50-lxc-run.rules \
+              /etc/systemd/user/lxc-dbus-proxy.service \
+              /etc/systemd/user/lxc-sys-dbus-proxy.service \
+              /etc/systemd/user/graphical-session.target.wants/lxc-dbus-proxy.service \
+              /etc/systemd/user/graphical-session.target.wants/lxc-sys-dbus-proxy.service
+    fi
 ' _ "$CONTAINER"
 
-echo "2/2 Removing host D-Bus proxy services, lxc-run, and images..."
-systemctl --user disable --now lxc-dbus-proxy.service lxc-sys-dbus-proxy.service >/dev/null 2>&1 || true
+echo "2/2 Stopping host D-Bus proxy services and cleaning up images..."
+systemctl --user stop lxc-dbus-proxy.service lxc-sys-dbus-proxy.service >/dev/null 2>&1 || true
 rm -f "$HOME/.config/systemd/user/lxc-dbus-proxy.service" \
-      "$HOME/.config/systemd/user/lxc-sys-dbus-proxy.service"
+      "$HOME/.config/systemd/user/lxc-sys-dbus-proxy.service" \
+      "$HOME/.config/systemd/user/graphical-session.target.wants/lxc-dbus-proxy.service" \
+      "$HOME/.config/systemd/user/graphical-session.target.wants/lxc-sys-dbus-proxy.service"
 systemctl --user daemon-reload
 rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-bus" \
       "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-sys-bus"
