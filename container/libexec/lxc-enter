@@ -13,24 +13,34 @@ TARGET_GID="$(printf '%s' "$PW_ENTRY" | cut -d: -f4)"
 USER_HOME="$(printf '%s' "$PW_ENTRY" | cut -d: -f6)"
 USER_SHELL="$(printf '%s' "$PW_ENTRY" | cut -d: -f7)"
 
-HOST_SID="$(printf '%s' "${HOST_SESSION_ID:-default}" | tr -cd 'A-Za-z0-9._-')"
-[ -n "$HOST_SID" ] || HOST_SID="default"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+export XDG_SESSION_CLASS="user"
 
-ANCHOR="container-session-${CUSER}-${HOST_SID}.service"
-if command -v systemctl >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
+SESSION_TYPE="${XDG_SESSION_TYPE:-}"
+if [ -z "$SESSION_TYPE" ] || [ "$SESSION_TYPE" = "unspecified" ]; then
+    if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        SESSION_TYPE="wayland"
+    elif [ -n "${DISPLAY:-}" ]; then
+        SESSION_TYPE="x11"
+    else
+        SESSION_TYPE="tty"
+    fi
+fi
+export XDG_SESSION_TYPE="$SESSION_TYPE"
+
+HOST_SID="$(printf '%s' "${HOST_SESSION_ID:-}" | tr -cd 'A-Za-z0-9._-')"
+NEED_ANCHOR=0
+if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+    [ -n "$HOST_SID" ] || HOST_SID="graphical"
+    NEED_ANCHOR=1
+elif [ -n "$HOST_SID" ] && [ -f "/host/run/systemd/sessions/${HOST_SID}" ]; then
+    NEED_ANCHOR=1
+fi
+
+if [ "$NEED_ANCHOR" -eq 1 ] && command -v systemctl >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
+    ANCHOR="container-session-${CUSER}-${HOST_SID}.service"
     if ! systemctl is-active --quiet "$ANCHOR"; then
         systemctl reset-failed "$ANCHOR" >/dev/null 2>&1 || true
-
-        SESSION_TYPE="${XDG_SESSION_TYPE:-}"
-        if [ -z "$SESSION_TYPE" ]; then
-            if [ -n "${WAYLAND_DISPLAY:-}" ]; then
-                SESSION_TYPE="wayland"
-            elif [ -n "${DISPLAY:-}" ]; then
-                SESSION_TYPE="x11"
-            else
-                SESSION_TYPE="tty"
-            fi
-        fi
 
         systemd-run --no-block \
             --unit="$ANCHOR" \
@@ -43,6 +53,7 @@ if command -v systemctl >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&
             -p "After=systemd-logind.service systemd-user-sessions.service" \
             -p "Requires=systemd-logind.service" \
             -E "XDG_SESSION_TYPE=${SESSION_TYPE}" \
+            -E "HOST_SESSION_ID=${HOST_SID}" \
             -E "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}" \
             -E "DISPLAY=${DISPLAY:-}" \
             -E "XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-}" \
@@ -69,6 +80,7 @@ if command -v systemctl >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&
 fi
 
 export HOME="${USER_HOME:-/}"
+export PATH="${HOME}/.local/bin:${HOME}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
 export USER="$CUSER"
 export LOGNAME="$CUSER"
 export SHELL="${USER_SHELL:-/bin/bash}"
@@ -76,8 +88,8 @@ export XDG_RUNTIME_DIR="/run/user/${TARGET_UID}"
 
 cd "$HOME" 2>/dev/null || cd "/"
 
-if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = "bash" -o "$1" = "sh" ]; }; then
+if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && { [ "$1" = "bash" ] || [ "$1" = "sh" ]; }; }; then
     exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --init-groups -- "$SHELL" -l
 fi
 
-exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --init-groups -- "$SHELL" -lc 'exec "$@"' _ "$@"
+exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --init-groups -- /bin/sh -lc 'exec "$@"' _ "$@"

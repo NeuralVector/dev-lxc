@@ -47,15 +47,20 @@ exec "${ELEVATE[@]}" bash -euo pipefail -c '
     fi
     cuser=$(lxc-attach -n "$CONTAINER" -- getent passwd "$HOST_UID" | cut -d: -f1)
 
-    env_args=()
-    [ -n "$DISP" ]  && env_args+=("DISPLAY=$DISP")
-    [ -n "$WDISP" ] && env_args+=("WAYLAND_DISPLAY=$WDISP")
-    [ -n "$XTYPE" ] && env_args+=("XDG_SESSION_TYPE=$XTYPE")
-    [ -n "$XDESK" ] && env_args+=("XDG_CURRENT_DESKTOP=$XDESK")
-    [ -n "$XAUTH" ] && env_args+=("XAUTHORITY=$XAUTH")
-    [ -n "$HSID" ]  && env_args+=("HOST_SESSION_ID=$HSID")
+    env_args=(
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+    )
+    [ -n "${TERM:-}" ]      && env_args+=("TERM=$TERM")
+    [ -n "${COLORTERM:-}" ] && env_args+=("COLORTERM=$COLORTERM")
+    [ -n "${LANG:-}" ]      && env_args+=("LANG=$LANG")
+    [ -n "$DISP" ]          && env_args+=("DISPLAY=$DISP")
+    [ -n "$WDISP" ]         && env_args+=("WAYLAND_DISPLAY=$WDISP")
+    [ -n "$XTYPE" ]         && env_args+=("XDG_SESSION_TYPE=$XTYPE")
+    [ -n "$XDESK" ]         && env_args+=("XDG_CURRENT_DESKTOP=$XDESK")
+    [ -n "$XAUTH" ]         && env_args+=("XAUTHORITY=$XAUTH")
+    [ -n "$HSID" ]          && env_args+=("HOST_SESSION_ID=$HSID")
 
-    exec lxc-attach -n "$CONTAINER" -- \
+    exec lxc-attach --clear-env -n "$CONTAINER" -- \
         env "${env_args[@]}" \
         /usr/local/libexec/lxc-enter "$cuser" "$@"
 ' _ "$CONTAINER" "$HOST_UID" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \

@@ -27,4 +27,8 @@ if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && [ -x /usr/libexec/lxqt-policykit
     exec /usr/libexec/lxqt-policykit-agent
 fi
 
-exec /usr/bin/sleep infinity
+if [ -n "${HOST_SESSION_ID:-}" ] && [ -f "/host/run/systemd/sessions/${HOST_SESSION_ID}" ]; then
+    while [ -f "/host/run/systemd/sessions/${HOST_SESSION_ID}" ]; do
+        sleep 5
+    done
+fi

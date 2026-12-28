@@ -244,7 +244,12 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
         systemd-udevd-control.socket \
         systemd-tmpfiles-clean.timer \
         systemd-sysctl.service \
+        systemd-modules-load.service \
         systemd-resolved.service \
+        auditd.service \
+        audit-rules.service \
+        avahi-daemon.service \
+        avahi-daemon.socket \
         NetworkManager.service \
         firewalld.service; do
         ln -sfn /dev/null "$ROOTFS/etc/systemd/system/$unit"

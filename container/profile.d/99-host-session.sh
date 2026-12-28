@@ -42,8 +42,6 @@ if [ "$(id -u)" -ge 1000 ]; then
 
     # Push session env into container systemd --user and trigger XDG autostart on graphical sessions
     if [ -S "$LOCAL_RUN/systemd/private" ] && command -v systemctl >/dev/null 2>&1; then
-        _lxc_env=()
-        _lxc_vars=(PATH PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS)
         _lxc_update_graphical=0
         _lxc_restart_autostart=0
 
@@ -83,21 +81,32 @@ if [ "$(id -u)" -ge 1000 ]; then
             fi
         fi
 
+        _lxc_push_env() {
+            _lxc_cnt=$#
+            while [ "$_lxc_cnt" -gt 0 ]; do
+                _var="$1"
+                shift
+                eval "_val=\${$_var-}"
+                [ -n "$_val" ] && set -- "$@" "${_var}=${_val}"
+                _lxc_cnt=$((_lxc_cnt - 1))
+            done
+            [ "$#" -gt 0 ] && systemctl --user set-environment "$@" >/dev/null 2>&1 || true
+        }
+
         if [ "$_lxc_update_graphical" -eq 1 ]; then
-            _lxc_vars+=(WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_ID EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT XDG_CURRENT_DESKTOP)
+            _lxc_push_env PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS \
+                WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_ID \
+                EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT XDG_CURRENT_DESKTOP
+        else
+            _lxc_push_env PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
         fi
-        for _var in "${_lxc_vars[@]}"; do
-            _val="${!_var-}"
-            [ -n "$_val" ] && _lxc_env+=("${_var}=${_val}")
-        done
-        if [ "${#_lxc_env[@]}" -gt 0 ]; then
-            systemctl --user set-environment "${_lxc_env[@]}" >/dev/null 2>&1 || true
-        fi
+
         if [ "$_lxc_restart_autostart" -eq 1 ]; then
             systemctl --user restart --no-block container-autostart.target >/dev/null 2>&1 || true
         elif [ "$_lxc_update_graphical" -eq 1 ]; then
             systemctl --user start --no-block container-autostart.target >/dev/null 2>&1 || true
         fi
-        unset _lxc_env _lxc_vars _var _val _lxc_update_graphical _lxc_restart_autostart _lxc_sock _lxc_cur_id _lxc_stamp _lxc_prev_sock _lxc_prev_id _lxc_prev_alive _lxc_prev_now
+        unset -f _lxc_push_env
+        unset _lxc_cnt _var _val _lxc_update_graphical _lxc_restart_autostart _lxc_sock _lxc_cur_id _lxc_stamp _lxc_prev_sock _lxc_prev_id _lxc_prev_alive _lxc_prev_now
     fi
 fi
