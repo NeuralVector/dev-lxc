@@ -2,8 +2,8 @@ ARG RELEASE=latest
 FROM registry.fedoraproject.org/fedora:${RELEASE}
 
 RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
-    && printf '\nmax_parallel_downloads=10\n' >> /etc/dnf/dnf.conf \
     && dnf install -y \
+        --setopt=max_parallel_downloads=10 \
         --skip-broken \
         --skip-unavailable \
         --exclude='NetworkManager*,firewalld*,kernel*,dracut*,grub2*,shim*,linux-firmware*,microcode_ctl,plymouth*,selinux-policy*,systemd-resolved*' \
