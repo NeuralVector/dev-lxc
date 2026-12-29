@@ -49,49 +49,40 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
         echo "    Container '\''$CONTAINER'\'' not found, skipping."
     fi
     if [ -z "$(find /var/lib/lxc -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
-        rm -f /usr/local/bin/lxc-run \
-              /usr/local/libexec/lxc-run-helper \
-              /etc/polkit-1/rules.d/50-lxc-run.rules \
-              /etc/systemd/user/lxc-dbus-proxy.service \
-              /etc/systemd/user/lxc-sys-dbus-proxy.service \
-              /etc/systemd/user/graphical-session.target.wants/lxc-dbus-proxy.service \
-              /etc/systemd/user/graphical-session.target.wants/lxc-sys-dbus-proxy.service
+        rm -f /usr/local/bin/deskbox-run \
+              /usr/local/libexec/deskbox-run-helper \
+              /etc/polkit-1/rules.d/50-deskbox-run.rules \
+              /etc/systemd/user/deskbox-dbus-proxy.service \
+              /etc/systemd/user/deskbox-sys-dbus-proxy.service \
+              /etc/systemd/user/graphical-session.target.wants/deskbox-dbus-proxy.service \
+              /etc/systemd/user/graphical-session.target.wants/deskbox-sys-dbus-proxy.service
     fi
 ' _ "$CONTAINER"
 
 echo "2/2 Stopping host D-Bus proxy services and cleaning up images..."
-systemctl --user stop lxc-dbus-proxy.service lxc-sys-dbus-proxy.service >/dev/null 2>&1 || true
-rm -f "$HOME/.config/systemd/user/lxc-dbus-proxy.service" \
-      "$HOME/.config/systemd/user/lxc-sys-dbus-proxy.service" \
-      "$HOME/.config/systemd/user/graphical-session.target.wants/lxc-dbus-proxy.service" \
-      "$HOME/.config/systemd/user/graphical-session.target.wants/lxc-sys-dbus-proxy.service"
+systemctl --user stop deskbox-dbus-proxy.service deskbox-sys-dbus-proxy.service >/dev/null 2>&1 || true
 systemctl --user daemon-reload
-rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-bus" \
-      "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-sys-bus"
-rm -f "$HOME/.local/bin/lxc-run"
+rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deskbox-bus" \
+      "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deskbox-sys-bus"
 
 # Remove desktop entries, private icons, and CLI wrappers exported from this container
-if [ -d "$HOME/.local/share/applications" ]; then
-    while IFS= read -r -d '' f; do
-        if grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null; then
-            rm -f "$f"
-        fi
-    done < <(find "$HOME/.local/share/applications" -maxdepth 1 -type f -name "${CONTAINER}-*.desktop" -print0 2>/dev/null)
-    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
-fi
-rm -rf "$HOME/.local/share/icons/lxc-export/${CONTAINER}"
+rm -rf "$HOME/.local/share/applications/deskbox/${CONTAINER}"
+rmdir "$HOME/.local/share/applications/deskbox" 2>/dev/null || true
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+rm -rf "$HOME/.local/share/icons/deskbox/${CONTAINER}"
+rmdir "$HOME/.local/share/icons/deskbox" 2>/dev/null || true
 if [ -d "$HOME/.local/bin" ]; then
     while IFS= read -r -d '' f; do
-        if grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null; then
+        if grep -qxF "# Exported by deskbox-export from container: ${CONTAINER}" "$f" 2>/dev/null; then
             rm -f "$f"
         fi
     done < <(find "$HOME/.local/bin" -maxdepth 1 -type f -print0 2>/dev/null)
 fi
 
 if [ "$KEEP_IMAGE" -eq 1 ]; then
-    echo "    Keeping local Podman dev-lxc images."
+    echo "    Keeping local Podman deskbox images."
 elif command -v podman >/dev/null 2>&1; then
-    mapfile -t imgs < <(podman images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=localhost/dev-lxc' 2>/dev/null || true)
+    mapfile -t imgs < <(podman images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=localhost/deskbox' 2>/dev/null || true)
     if [ "${#imgs[@]}" -gt 0 ]; then
         podman rmi -f "${imgs[@]}" >/dev/null
         echo "    Removed local Podman images: ${imgs[*]}"

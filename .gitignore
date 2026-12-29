@@ -1,5 +1,6 @@
 # Compiled binaries
 dbus-router/dbus-router
+dbus-router/deskbox-dbus-router
 
 # Temporary / editor files
 *.tmp

@@ -1,0 +1,16 @@
+[Unit]
+Description=Unfiltered D-Bus Session Proxy for deskbox
+Requires=dbus.socket
+After=dbus.socket graphical-session.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/rm -f %t/deskbox-bus
+ExecStart=/usr/bin/xdg-dbus-proxy ${DBUS_SESSION_BUS_ADDRESS} %t/deskbox-bus
+ExecStopPost=/usr/bin/rm -f %t/deskbox-bus
+Restart=on-failure
+RestartSec=1s
+PassEnvironment=DBUS_SESSION_BUS_ADDRESS
+
+[Install]
+WantedBy=graphical-session.target

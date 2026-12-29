@@ -1,0 +1,15 @@
+[Unit]
+Description=Dual-Bus D-Bus Session Router for deskbox
+Wants=dbus.socket
+After=dbus-broker.service dbus.socket
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/rm -f %t/deskbox-router
+ExecStart=/usr/local/bin/deskbox-dbus-router
+ExecStopPost=/usr/bin/rm -f %t/deskbox-router
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=default.target

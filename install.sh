@@ -42,27 +42,27 @@ REQUIRED_FILES=(
     "lxc/config.tmpl"
     "lxc/work.conf.tmpl"
     "lxc/autodev-hook.sh"
-    "host/lxc-dbus-proxy.service"
-    "host/lxc-sys-dbus-proxy.service"
-    "host/lxc-run"
-    "host/lxc-run-helper"
-    "host/polkit/50-lxc-run.rules"
+    "host/deskbox-dbus-proxy.service"
+    "host/deskbox-sys-dbus-proxy.service"
+    "host/deskbox-run"
+    "host/deskbox-run-helper"
+    "host/polkit/50-deskbox-run.rules"
     "container/tmpfiles.d/host-links.conf"
     "container/environment.d/10-user-path.conf"
-    "container/profile.d/99-host-session.sh"
+    "container/profile.d/99-deskbox-session.sh"
     "container/bin/host-exec"
-    "container/bin/lxc-export"
+    "container/bin/deskbox-export"
     "container/bin/xdg-open"
-    "container/libexec/lxc-enter"
-    "container/libexec/lxc-session-anchor"
-    "container/pam.d/container-session"
+    "container/libexec/deskbox-enter"
+    "container/libexec/deskbox-session-anchor"
+    "container/pam.d/deskbox-session"
     "container/bash-completion/host-exec"
-    "container/bash-completion/lxc-export"
+    "container/bash-completion/deskbox-export"
     "container/systemd/system/session-.scope.d/10-delegate.conf"
     "container/xdg-desktop-portal/portals.conf"
-    "container/systemd/user/dbus-router.service"
-    "container/systemd/user/dbus-sys-router.service"
-    "container/systemd/user/container-autostart.target"
+    "container/systemd/user/deskbox-dbus-router.service"
+    "container/systemd/user/deskbox-sys-dbus-router.service"
+    "container/systemd/user/deskbox-autostart.target"
     "container/systemd/user/xdg-desktop-portal.service.d/10-container-bus.conf"
     "container/systemd/user/xdg-desktop-portal-gtk.service.d/10-container-bus.conf"
     "dbus-router/dbus-router.cpp"
@@ -119,14 +119,14 @@ sed \
 ROUTER_BIN=""
 if command -v g++ >/dev/null 2>&1; then
     echo "Compiling dbus-router..."
-    ROUTER_BIN="$TMP_DIR/dbus-router"
+    ROUTER_BIN="$TMP_DIR/deskbox-dbus-router"
     g++ -std=c++17 -O2 -Wall -Wextra -pthread "$SCRIPT_DIR/dbus-router/dbus-router.cpp" -o "$ROUTER_BIN"
-elif [ -x "$SCRIPT_DIR/dbus-router/dbus-router" ] && [ "$SCRIPT_DIR/dbus-router/dbus-router" -nt "$SCRIPT_DIR/dbus-router/dbus-router.cpp" ]; then
-    echo "Using prebuilt dbus-router/dbus-router (host g++ not found)."
-    ROUTER_BIN="$SCRIPT_DIR/dbus-router/dbus-router"
+elif [ -x "$SCRIPT_DIR/dbus-router/deskbox-dbus-router" ] && [ "$SCRIPT_DIR/dbus-router/deskbox-dbus-router" -nt "$SCRIPT_DIR/dbus-router/dbus-router.cpp" ]; then
+    echo "Using prebuilt dbus-router/deskbox-dbus-router (host g++ not found)."
+    ROUTER_BIN="$SCRIPT_DIR/dbus-router/deskbox-dbus-router"
 fi
 
-IMAGE_TAG="localhost/dev-lxc:fedora-${RELEASE}"
+IMAGE_TAG="localhost/deskbox:fedora-${RELEASE}"
 echo "1/3 Building rootfs image ($IMAGE_TAG)..."
 podman build \
     --build-arg "RELEASE=${RELEASE}" \
@@ -163,14 +163,14 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
     command -v chcon >/dev/null 2>&1 && chcon -R -h -t usr_t "$ROOTFS" >/dev/null 2>&1 || true
 
     # Install global host launcher, polkit rule, and multi-user D-Bus proxy units
-    install -Dm755 "$SCRIPT_DIR/host/lxc-run" /usr/local/bin/lxc-run
-    install -Dm755 "$SCRIPT_DIR/host/lxc-run-helper" /usr/local/libexec/lxc-run-helper
-    install -Dm644 "$SCRIPT_DIR/host/polkit/50-lxc-run.rules" /etc/polkit-1/rules.d/50-lxc-run.rules
-    install -Dm644 "$SCRIPT_DIR/host/lxc-dbus-proxy.service" /etc/systemd/user/lxc-dbus-proxy.service
-    install -Dm644 "$SCRIPT_DIR/host/lxc-sys-dbus-proxy.service" /etc/systemd/user/lxc-sys-dbus-proxy.service
+    install -Dm755 "$SCRIPT_DIR/host/deskbox-run" /usr/local/bin/deskbox-run
+    install -Dm755 "$SCRIPT_DIR/host/deskbox-run-helper" /usr/local/libexec/deskbox-run-helper
+    install -Dm644 "$SCRIPT_DIR/host/polkit/50-deskbox-run.rules" /etc/polkit-1/rules.d/50-deskbox-run.rules
+    install -Dm644 "$SCRIPT_DIR/host/deskbox-dbus-proxy.service" /etc/systemd/user/deskbox-dbus-proxy.service
+    install -Dm644 "$SCRIPT_DIR/host/deskbox-sys-dbus-proxy.service" /etc/systemd/user/deskbox-sys-dbus-proxy.service
     mkdir -p /etc/systemd/user/graphical-session.target.wants
-    ln -sfn ../lxc-dbus-proxy.service /etc/systemd/user/graphical-session.target.wants/lxc-dbus-proxy.service
-    ln -sfn ../lxc-sys-dbus-proxy.service /etc/systemd/user/graphical-session.target.wants/lxc-sys-dbus-proxy.service
+    ln -sfn ../deskbox-dbus-proxy.service /etc/systemd/user/graphical-session.target.wants/deskbox-dbus-proxy.service
+    ln -sfn ../deskbox-sys-dbus-proxy.service /etc/systemd/user/graphical-session.target.wants/deskbox-sys-dbus-proxy.service
 
     install -Dm644 "$TMP_BASE_CONF" "$LXC_DIR/config"
     install -Dm644 "$TMP_WORK_CONF" "$LXC_DIR/work.conf"
@@ -191,34 +191,34 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
         "$ROOTFS/etc/tmpfiles.d/host-links.conf"
     install -Dm644 "$SCRIPT_DIR/container/environment.d/10-user-path.conf" \
         "$ROOTFS/etc/environment.d/10-user-path.conf"
-    install -Dm755 "$SCRIPT_DIR/container/profile.d/99-host-session.sh" \
-        "$ROOTFS/etc/profile.d/99-host-session.sh"
+    install -Dm755 "$SCRIPT_DIR/container/profile.d/99-deskbox-session.sh" \
+        "$ROOTFS/etc/profile.d/99-deskbox-session.sh"
     install -Dm755 "$SCRIPT_DIR/container/bin/host-exec" \
         "$ROOTFS/usr/local/bin/host-exec"
-    install -Dm755 "$SCRIPT_DIR/container/bin/lxc-export" \
-        "$ROOTFS/usr/local/bin/lxc-export"
+    install -Dm755 "$SCRIPT_DIR/container/bin/deskbox-export" \
+        "$ROOTFS/usr/local/bin/deskbox-export"
     install -Dm755 "$SCRIPT_DIR/container/bin/xdg-open" \
         "$ROOTFS/usr/local/bin/xdg-open"
-    install -Dm755 "$SCRIPT_DIR/container/libexec/lxc-enter" \
-        "$ROOTFS/usr/local/libexec/lxc-enter"
-    install -Dm755 "$SCRIPT_DIR/container/libexec/lxc-session-anchor" \
-        "$ROOTFS/usr/local/libexec/lxc-session-anchor"
-    install -Dm644 "$SCRIPT_DIR/container/pam.d/container-session" \
-        "$ROOTFS/etc/pam.d/container-session"
+    install -Dm755 "$SCRIPT_DIR/container/libexec/deskbox-enter" \
+        "$ROOTFS/usr/local/libexec/deskbox-enter"
+    install -Dm755 "$SCRIPT_DIR/container/libexec/deskbox-session-anchor" \
+        "$ROOTFS/usr/local/libexec/deskbox-session-anchor"
+    install -Dm644 "$SCRIPT_DIR/container/pam.d/deskbox-session" \
+        "$ROOTFS/etc/pam.d/deskbox-session"
     install -Dm644 "$SCRIPT_DIR/container/bash-completion/host-exec" \
         "$ROOTFS/usr/share/bash-completion/completions/host-exec"
-    install -Dm644 "$SCRIPT_DIR/container/bash-completion/lxc-export" \
-        "$ROOTFS/usr/share/bash-completion/completions/lxc-export"
+    install -Dm644 "$SCRIPT_DIR/container/bash-completion/deskbox-export" \
+        "$ROOTFS/usr/share/bash-completion/completions/deskbox-export"
     install -Dm644 "$SCRIPT_DIR/container/systemd/system/session-.scope.d/10-delegate.conf" \
         "$ROOTFS/etc/systemd/system/session-.scope.d/10-delegate.conf"
-    install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-router.service" \
-        "$ROOTFS/etc/systemd/user/dbus-router.service"
-    install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-sys-router.service" \
-        "$ROOTFS/etc/systemd/user/dbus-sys-router.service"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/user/deskbox-dbus-router.service" \
+        "$ROOTFS/etc/systemd/user/deskbox-dbus-router.service"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/user/deskbox-sys-dbus-router.service" \
+        "$ROOTFS/etc/systemd/user/deskbox-sys-dbus-router.service"
     install -Dm644 "$SCRIPT_DIR/container/xdg-desktop-portal/portals.conf" \
         "$ROOTFS/etc/xdg-desktop-portal/portals.conf"
-    install -Dm644 "$SCRIPT_DIR/container/systemd/user/container-autostart.target" \
-        "$ROOTFS/etc/systemd/user/container-autostart.target"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/user/deskbox-autostart.target" \
+        "$ROOTFS/etc/systemd/user/deskbox-autostart.target"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/xdg-desktop-portal.service.d/10-container-bus.conf" \
         "$ROOTFS/etc/systemd/user/xdg-desktop-portal.service.d/10-container-bus.conf"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/xdg-desktop-portal-gtk.service.d/10-container-bus.conf" \
@@ -232,12 +232,12 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
         "$ROOTFS/var/lib/systemd/linger"
     ln -sfn /usr/lib/systemd/system/console-getty.service \
         "$ROOTFS/etc/systemd/system/getty.target.wants/console-getty.service"
-    ln -sfn ../dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-router.service"
-    ln -sfn ../dbus-sys-router.service "$ROOTFS/etc/systemd/user/default.target.wants/dbus-sys-router.service"
+    ln -sfn ../deskbox-dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/deskbox-dbus-router.service"
+    ln -sfn ../deskbox-sys-dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/deskbox-sys-dbus-router.service"
 
-    # Install dbus-router binary (or source for in-container build fallback)
+    # Install deskbox-dbus-router binary (or source for in-container build fallback)
     if [ -n "$ROUTER_BIN" ] && [ -f "$ROUTER_BIN" ]; then
-        install -Dm755 "$ROUTER_BIN" "$ROOTFS/usr/local/bin/dbus-router"
+        install -Dm755 "$ROUTER_BIN" "$ROOTFS/usr/local/bin/deskbox-dbus-router"
     else
         install -Dm644 "$SCRIPT_DIR/dbus-router/dbus-router.cpp" "$ROOTFS/usr/local/src/dbus-router.cpp"
     fi
@@ -272,13 +272,13 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
 
     lxc-start -n "$CONTAINER" </dev/null
 
-    if [ ! -x "$ROOTFS/usr/local/bin/dbus-router" ]; then
+    if [ ! -x "$ROOTFS/usr/local/bin/deskbox-dbus-router" ]; then
         if lxc-attach -n "$CONTAINER" -- command -v g++ >/dev/null 2>&1; then
-            echo "    Compiling dbus-router inside container..."
+            echo "    Compiling deskbox-dbus-router inside container..."
             lxc-attach -n "$CONTAINER" -- g++ -std=c++17 -O2 -Wall -Wextra -pthread \
-                /usr/local/src/dbus-router.cpp -o /usr/local/bin/dbus-router </dev/null
+                /usr/local/src/dbus-router.cpp -o /usr/local/bin/deskbox-dbus-router </dev/null
         else
-            echo "    Warning: g++ not found on host or container; dbus-router was not built." >&2
+            echo "    Warning: g++ not found on host or container; deskbox-dbus-router was not built." >&2
             echo "    Source saved to /usr/local/src/dbus-router.cpp inside the container." >&2
         fi
     fi
@@ -286,12 +286,8 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
 ' _ "$SCRIPT_DIR" "$CONTAINER" \
     "$TMP_BASE_CONF" "$TMP_WORK_CONF" "$ROUTER_BIN" "$ROOTFS_TAR"
 
-# Start host D-Bus proxies for the current session (and clean up legacy per-user copies)
-rm -f "$HOME/.config/systemd/user/lxc-dbus-proxy.service" \
-      "$HOME/.config/systemd/user/lxc-sys-dbus-proxy.service" \
-      "$HOME/.config/systemd/user/graphical-session.target.wants/lxc-dbus-proxy.service" \
-      "$HOME/.config/systemd/user/graphical-session.target.wants/lxc-sys-dbus-proxy.service"
+# Start host D-Bus proxies for the current session
 systemctl --user daemon-reload
-systemctl --user start lxc-dbus-proxy.service lxc-sys-dbus-proxy.service
+systemctl --user start deskbox-dbus-proxy.service deskbox-sys-dbus-proxy.service
 
-echo "Done. Run: lxc-run $CONTAINER"
+echo "Done. Run: deskbox-run $CONTAINER"

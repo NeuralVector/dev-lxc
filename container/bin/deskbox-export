@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Export GUI applications (.desktop) and CLI binaries from a dev-lxc container to the host.
+# Export GUI applications (.desktop) and CLI binaries from a deskbox container to the host.
 set -euo pipefail
 
 CONTAINER="$(cat /etc/hostname 2>/dev/null || hostname)"
 HOST_PREFIX="/host"
-LXC_RUN="/usr/local/bin/lxc-run"
+DESKBOX_RUN="/usr/local/bin/deskbox-run"
+MARKER="# Exported by deskbox-export from container: ${CONTAINER}"
 
 usage() {
     cat <<'EOF'
-Usage: lxc-export [options]
+Usage: deskbox-export [options]
 
 Export GUI applications (.desktop files) or CLI binaries from this container to the host.
 
@@ -22,7 +23,7 @@ Options:
   -e, --extra-flags <flags>  Extra arguments inserted into Exec= or CLI wrapper
   -ep, --export-path <dir>   Host destination directory for --bin (default: ~/.local/bin)
       --no-label             Do not append " (on <container>)" to exported app Name=
-      --force                Overwrite an existing non-lxc-export binary in --export-path
+      --force                Overwrite an existing non-deskbox-export binary in --export-path
   -h, --help                 Show this help
 EOF
 }
@@ -125,11 +126,11 @@ export_icon() {
             done
         fi
         if [ -n "$src" ]; then
-            local dest_dir="${host_icon_root}/lxc-export/${CONTAINER}"
+            local dest_dir="${host_icon_root}/deskbox/${CONTAINER}"
             local dest_name="${desktop_stem}-$(basename "$src")"
             mkdir -p "$dest_dir"
             cp -fL "$src" "${dest_dir}/${dest_name}"
-            printf '%s\n' "${host_home}/.local/share/icons/lxc-export/${CONTAINER}/${dest_name}"
+            printf '%s\n' "${host_home}/.local/share/icons/deskbox/${CONTAINER}/${dest_name}"
             return 0
         fi
         printf '%s\n' "$icon_val"
@@ -176,8 +177,8 @@ export_app() {
     local base_name desktop_stem host_apps_dir dest_desktop
     base_name="$(basename "$src_desktop")"
     desktop_stem="${base_name%.desktop}"
-    host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications"
-    dest_desktop="${host_apps_dir}/${CONTAINER}-${base_name}"
+    host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications/deskbox/${CONTAINER}"
+    dest_desktop="${host_apps_dir}/${base_name}"
     mkdir -p "$host_apps_dir"
 
     local tmp_out
@@ -185,7 +186,7 @@ export_app() {
     trap 'rm -f "$tmp_out"' RETURN
 
     {
-        printf '# Exported by lxc-export from container: %s\n' "$CONTAINER"
+        printf '%s\n' "$MARKER"
         printf '# Source: %s\n' "$src_desktop"
     } > "$tmp_out"
 
@@ -225,12 +226,12 @@ export_app() {
                 Exec)
                     if [ -n "$extra_flags" ]; then
                         if [[ "$val" =~ ^(.*[[:space:]])(%[fFuUdDnNickvm].*)$ ]]; then
-                            new_exec="${LXC_RUN} ${CONTAINER} ${BASH_REMATCH[1]}${extra_flags} ${BASH_REMATCH[2]}"
+                            new_exec="${DESKBOX_RUN} ${CONTAINER} ${BASH_REMATCH[1]}${extra_flags} ${BASH_REMATCH[2]}"
                         else
-                            new_exec="${LXC_RUN} ${CONTAINER} ${val} ${extra_flags}"
+                            new_exec="${DESKBOX_RUN} ${CONTAINER} ${val} ${extra_flags}"
                         fi
                     else
-                        new_exec="${LXC_RUN} ${CONTAINER} ${val}"
+                        new_exec="${DESKBOX_RUN} ${CONTAINER} ${val}"
                     fi
                     printf 'Exec=%s\n' "$new_exec" >> "$tmp_out"
                     continue
@@ -242,30 +243,30 @@ export_app() {
 
     install -m644 "$tmp_out" "$dest_desktop"
     refresh_host_desktop_db "$host_home"
-    echo "Exported app '${desktop_stem}' -> ${host_home}/.local/share/applications/${CONTAINER}-${base_name}"
+    echo "Exported app '${desktop_stem}' -> ${host_home}/.local/share/applications/deskbox/${CONTAINER}/${base_name}"
 }
 
 delete_app() {
     local query="$1" host_home="$2"
-    local host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications"
-    local host_icon_dir="${HOST_PREFIX}${host_home}/.local/share/icons/lxc-export/${CONTAINER}"
+    local host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications/deskbox/${CONTAINER}"
+    local host_icon_dir="${HOST_PREFIX}${host_home}/.local/share/icons/deskbox/${CONTAINER}"
     local q_stem="${query%.desktop}"
     q_stem="${q_stem##*/}"
-    q_stem="${q_stem#"${CONTAINER}-"}"
 
-    local target="${host_apps_dir}/${CONTAINER}-${q_stem}.desktop"
+    local target="${host_apps_dir}/${q_stem}.desktop"
     if [ ! -f "$target" ]; then
         local matches=() f
-        while IFS= read -r -d '' f; do
-            grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null || continue
-            if [[ "${f,,}" == *"${q_stem,,}"* ]]; then
-                matches+=("$f")
-            fi
-        done < <(find "$host_apps_dir" -maxdepth 1 -type f -name "${CONTAINER}-*.desktop" -print0 2>/dev/null)
+        if [ -d "$host_apps_dir" ]; then
+            while IFS= read -r -d '' f; do
+                grep -qxF "$MARKER" "$f" 2>/dev/null || continue
+                if [[ "$(basename "$f" .desktop)" == *"${q_stem}"* ]] || [[ "${f,,}" == *"${q_stem,,}"* ]]; then
+                    matches+=("$f")
+                fi
+            done < <(find "$host_apps_dir" -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null)
+        fi
         if [ "${#matches[@]}" -eq 1 ]; then
             target="${matches[0]}"
             q_stem="$(basename "$target" .desktop)"
-            q_stem="${q_stem#"${CONTAINER}-"}"
         elif [ "${#matches[@]}" -gt 1 ]; then
             echo "Error: multiple exported apps match '${query}':" >&2
             printf '  %s\n' "${matches[@]}" >&2
@@ -276,14 +277,17 @@ delete_app() {
         fi
     fi
 
-    if ! grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$target" 2>/dev/null; then
-        echo "Error: refusing to remove '${target}' (not created by lxc-export for '${CONTAINER}')." >&2
+    if ! grep -qxF "$MARKER" "$target" 2>/dev/null; then
+        echo "Error: refusing to remove '${target}' (not created by deskbox-export for '${CONTAINER}')." >&2
         exit 1
     fi
 
     rm -f "$target"
+    rmdir "$host_apps_dir" 2>/dev/null || true
+    rmdir "${HOST_PREFIX}${host_home}/.local/share/applications/deskbox" 2>/dev/null || true
     rm -f "${host_icon_dir}/${q_stem}-"* 2>/dev/null || true
     rmdir "$host_icon_dir" 2>/dev/null || true
+    rmdir "${HOST_PREFIX}${host_home}/.local/share/icons/deskbox" 2>/dev/null || true
     refresh_host_desktop_db "$host_home"
     echo "Removed exported app '${q_stem}' from host."
 }
@@ -311,19 +315,19 @@ export_bin() {
     dest="${host_dir_in_ct}/${bin_name}"
 
     if [ -e "$dest" ] && [ "$force" -eq 0 ]; then
-        if ! grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$dest" 2>/dev/null; then
-            echo "Error: '${export_dir}/${bin_name}' already exists on host and was not created by lxc-export (use --force to overwrite)." >&2
+        if ! grep -qxF "$MARKER" "$dest" 2>/dev/null; then
+            echo "Error: '${export_dir}/${bin_name}' already exists on host and was not created by deskbox-export (use --force to overwrite)." >&2
             exit 1
         fi
     fi
 
     {
         printf '#!/bin/sh\n'
-        printf '# Exported by lxc-export from container: %s\n' "$CONTAINER"
+        printf '%s\n' "$MARKER"
         if [ -n "$extra_flags" ]; then
-            printf 'exec %s %q %q %s "$@"\n' "$LXC_RUN" "$CONTAINER" "$bin_path" "$extra_flags"
+            printf 'exec %s %q %q %s "$@"\n' "$DESKBOX_RUN" "$CONTAINER" "$bin_path" "$extra_flags"
         else
-            printf 'exec %s %q %q "$@"\n' "$LXC_RUN" "$CONTAINER" "$bin_path"
+            printf 'exec %s %q %q "$@"\n' "$DESKBOX_RUN" "$CONTAINER" "$bin_path"
         fi
     } > "$dest"
     chmod 755 "$dest"
@@ -344,8 +348,8 @@ delete_bin() {
         echo "Error: exported binary '${export_dir}/${bin_name}' not found." >&2
         exit 1
     fi
-    if ! grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$dest" 2>/dev/null; then
-        echo "Error: refusing to remove '${export_dir}/${bin_name}' (not created by lxc-export for '${CONTAINER}')." >&2
+    if ! grep -qxF "$MARKER" "$dest" 2>/dev/null; then
+        echo "Error: refusing to remove '${export_dir}/${bin_name}' (not created by deskbox-export for '${CONTAINER}')." >&2
         exit 1
     fi
     rm -f "$dest"
@@ -354,7 +358,7 @@ delete_bin() {
 
 list_exported() {
     local mode="$1" export_dir="$2" host_home="$3"
-    local host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications"
+    local host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications/deskbox/${CONTAINER}"
     local bin_dir="${export_dir:-${host_home}/.local/bin}"
     [[ "$bin_dir" = /* ]] || bin_dir="${host_home}/${bin_dir}"
     local host_bin_dir="${HOST_PREFIX}${bin_dir}"
@@ -365,11 +369,11 @@ list_exported() {
         local found=0
         if [ -d "$host_apps_dir" ]; then
             while IFS= read -r -d '' f; do
-                grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null || continue
+                grep -qxF "$MARKER" "$f" 2>/dev/null || continue
                 name="$(basename "$f" .desktop)"
-                printf '  %s  (%s/.local/share/applications/%s)\n' "${name#"${CONTAINER}-"}" "$host_home" "$(basename "$f")"
+                printf '  %s  (%s/.local/share/applications/deskbox/%s/%s)\n' "$name" "$host_home" "$CONTAINER" "$(basename "$f")"
                 found=1
-            done < <(find "$host_apps_dir" -maxdepth 1 -type f -name "${CONTAINER}-*.desktop" -print0 2>/dev/null | sort -z)
+            done < <(find "$host_apps_dir" -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null | sort -z)
         fi
         [ "$found" -eq 1 ] || echo "  (none)"
     fi
@@ -379,7 +383,7 @@ list_exported() {
         local found=0
         if [ -d "$host_bin_dir" ]; then
             while IFS= read -r -d '' f; do
-                grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null || continue
+                grep -qxF "$MARKER" "$f" 2>/dev/null || continue
                 printf '  %s  (%s/%s)\n' "$(basename "$f")" "$bin_dir" "$(basename "$f")"
                 found=1
             done < <(find "$host_bin_dir" -maxdepth 1 -type f -print0 2>/dev/null | sort -z)

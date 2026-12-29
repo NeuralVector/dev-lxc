@@ -17,8 +17,8 @@ if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${HOST_RUN}/${WAYLAND_DISPLAY}" ]; the
     export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
 fi
 
-if [ -S "${LOCAL_RUN}/lxc-router" ]; then
-    export DBUS_SESSION_BUS_ADDRESS="unix:path=${LOCAL_RUN}/lxc-router"
+if [ -S "${LOCAL_RUN}/deskbox-router" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=${LOCAL_RUN}/deskbox-router"
 elif [ -S "${LOCAL_RUN}/bus" ]; then
     export DBUS_SESSION_BUS_ADDRESS="unix:path=${LOCAL_RUN}/bus"
 fi

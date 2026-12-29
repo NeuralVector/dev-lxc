@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTAINER="${1:?usage: lxc-run <container> [command...]}"
+CONTAINER="${1:?usage: deskbox-run <container> [command...]}"
 shift
 [ $# -eq 0 ] && set -- bash
 
 XAUTH="${XAUTHORITY:+/host${XAUTHORITY}}"
-HELPER="/usr/local/libexec/lxc-run-helper"
+HELPER="/usr/local/libexec/deskbox-run-helper"
 
 if [ -x "$HELPER" ]; then
     if command -v pkexec >/dev/null 2>&1; then
@@ -24,7 +24,7 @@ if [ -x "$HELPER" ]; then
     fi
 fi
 
-# Fallback when lxc-run-helper is not installed
+# Fallback when deskbox-run-helper is not installed
 if command -v sudo >/dev/null 2>&1; then
     ELEVATE=(sudo)
 elif command -v pkexec >/dev/null 2>&1; then
@@ -41,7 +41,7 @@ exec "${ELEVATE[@]}" bash -euo pipefail -c '
     if ! lxc-info -n "$CONTAINER" -s | grep -q "RUNNING"; then
         lxc-start -n "$CONTAINER"
         for _ in $(seq 1 50); do
-            lxc-attach -n "$CONTAINER" -- test -S "/run/user/$HOST_UID/lxc-router" 2>/dev/null && break
+            lxc-attach -n "$CONTAINER" -- test -S "/run/user/$HOST_UID/deskbox-router" 2>/dev/null && break
             sleep 0.1
         done
     fi
@@ -62,6 +62,6 @@ exec "${ELEVATE[@]}" bash -euo pipefail -c '
 
     exec lxc-attach --clear-env -n "$CONTAINER" -- \
         env "${env_args[@]}" \
-        /usr/local/libexec/lxc-enter "$cuser" "$@"
+        /usr/local/libexec/deskbox-enter "$cuser" "$@"
 ' _ "$CONTAINER" "$HOST_UID" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \
     "${XDG_SESSION_TYPE:-}" "${XDG_CURRENT_DESKTOP:-}" "$XAUTH" "${XDG_SESSION_ID:-}" "$@"

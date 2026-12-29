@@ -25,16 +25,16 @@ if [ "$(id -u)" -ge 1000 ]; then
     fi
 
     # Private session D-Bus routed via C++17 dual-bus router (fallback: container bus)
-    if [ -S "$LOCAL_RUN/lxc-router" ]; then
-        export DBUS_SESSION_BUS_ADDRESS="unix:path=$LOCAL_RUN/lxc-router"
+    if [ -S "$LOCAL_RUN/deskbox-router" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$LOCAL_RUN/deskbox-router"
     elif [ -S "$LOCAL_RUN/bus" ]; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$LOCAL_RUN/bus"
     fi
 
     # Dual-bus system D-Bus router (routes host NetworkManager/firewalld/BlueZ/UPower/UDisks2
     # to host proxy while keeping container polkitd/systemd/libvirtd/snapd local)
-    if [ -S "$LOCAL_RUN/lxc-sys-router" ]; then
-        export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$LOCAL_RUN/lxc-sys-router"
+    if [ -S "$LOCAL_RUN/deskbox-sys-router" ]; then
+        export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$LOCAL_RUN/deskbox-sys-router"
     fi
     if [ -S "/host/run/dbus/system_bus_socket" ]; then
         alias host-dbus='DBUS_SYSTEM_BUS_ADDRESS=unix:path=/host/run/dbus/system_bus_socket'
@@ -42,71 +42,71 @@ if [ "$(id -u)" -ge 1000 ]; then
 
     # Push session env into container systemd --user and trigger XDG autostart on graphical sessions
     if [ -S "$LOCAL_RUN/systemd/private" ] && command -v systemctl >/dev/null 2>&1; then
-        _lxc_update_graphical=0
-        _lxc_restart_autostart=0
+        _dbx_update_graphical=0
+        _dbx_restart_autostart=0
 
         if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-            _lxc_sock=""
+            _dbx_sock=""
             if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$HOST_RUN/$WAYLAND_DISPLAY" ]; then
-                _lxc_sock="$HOST_RUN/$WAYLAND_DISPLAY"
+                _dbx_sock="$HOST_RUN/$WAYLAND_DISPLAY"
             elif [ -n "${DISPLAY:-}" ]; then
-                _lxc_sock="/tmp/.X11-unix/X${DISPLAY#:}"
-                _lxc_sock="${_lxc_sock%%.*}"
+                _dbx_sock="/tmp/.X11-unix/X${DISPLAY#:}"
+                _dbx_sock="${_dbx_sock%%.*}"
             fi
-            _lxc_cur_id=""
-            [ -n "$_lxc_sock" ] && [ -S "$_lxc_sock" ] && _lxc_cur_id="$(stat -c '%i:%Z' "$_lxc_sock" 2>/dev/null || true)"
+            _dbx_cur_id=""
+            [ -n "$_dbx_sock" ] && [ -S "$_dbx_sock" ] && _dbx_cur_id="$(stat -c '%i:%Z' "$_dbx_sock" 2>/dev/null || true)"
 
-            _lxc_stamp="$LOCAL_RUN/lxc-graphical-session-id"
-            _lxc_prev_sock=""
-            _lxc_prev_id=""
-            if [ -r "$_lxc_stamp" ]; then
-                IFS='|' read -r _lxc_prev_sock _lxc_prev_id < "$_lxc_stamp" || true
+            _dbx_stamp="$LOCAL_RUN/deskbox-graphical-session-id"
+            _dbx_prev_sock=""
+            _dbx_prev_id=""
+            if [ -r "$_dbx_stamp" ]; then
+                IFS='|' read -r _dbx_prev_sock _dbx_prev_id < "$_dbx_stamp" || true
             fi
 
             # Check whether the previously anchored host display socket is still alive
-            _lxc_prev_alive=0
-            if [ -n "$_lxc_prev_sock" ] && [ -n "$_lxc_prev_id" ] && [ -S "$_lxc_prev_sock" ]; then
-                _lxc_prev_now="$(stat -c '%i:%Z' "$_lxc_prev_sock" 2>/dev/null || true)"
-                [ "$_lxc_prev_now" = "$_lxc_prev_id" ] && _lxc_prev_alive=1
+            _dbx_prev_alive=0
+            if [ -n "$_dbx_prev_sock" ] && [ -n "$_dbx_prev_id" ] && [ -S "$_dbx_prev_sock" ]; then
+                _dbx_prev_now="$(stat -c '%i:%Z' "$_dbx_prev_sock" 2>/dev/null || true)"
+                [ "$_dbx_prev_now" = "$_dbx_prev_id" ] && _dbx_prev_alive=1
             fi
 
-            if [ "$_lxc_prev_alive" -eq 0 ]; then
+            if [ "$_dbx_prev_alive" -eq 0 ]; then
                 # First graphical login or previous host graphical session ended (logout/re-login)
-                _lxc_update_graphical=1
-                _lxc_restart_autostart=1
-                [ -n "$_lxc_sock" ] && [ -n "$_lxc_cur_id" ] && printf '%s|%s\n' "$_lxc_sock" "$_lxc_cur_id" > "$_lxc_stamp" 2>/dev/null || true
-            elif [ "$_lxc_sock" = "$_lxc_prev_sock" ]; then
+                _dbx_update_graphical=1
+                _dbx_restart_autostart=1
+                [ -n "$_dbx_sock" ] && [ -n "$_dbx_cur_id" ] && printf '%s|%s\n' "$_dbx_sock" "$_dbx_cur_id" > "$_dbx_stamp" 2>/dev/null || true
+            elif [ "$_dbx_sock" = "$_dbx_prev_sock" ]; then
                 # Same active host graphical session: keep env in sync without restarting autostart
-                _lxc_update_graphical=1
+                _dbx_update_graphical=1
             fi
         fi
 
-        _lxc_push_env() {
-            _lxc_cnt=$#
-            while [ "$_lxc_cnt" -gt 0 ]; do
+        _dbx_push_env() {
+            _dbx_cnt=$#
+            while [ "$_dbx_cnt" -gt 0 ]; do
                 _var="$1"
                 shift
                 eval "_val=\${$_var-}"
                 [ -n "$_val" ] && set -- "$@" "${_var}=${_val}"
-                _lxc_cnt=$((_lxc_cnt - 1))
+                _dbx_cnt=$((_dbx_cnt - 1))
             done
             [ "$#" -gt 0 ] && systemctl --user set-environment "$@" >/dev/null 2>&1 || true
         }
 
-        if [ "$_lxc_update_graphical" -eq 1 ]; then
-            _lxc_push_env PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS \
+        if [ "$_dbx_update_graphical" -eq 1 ]; then
+            _dbx_push_env PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS \
                 WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_ID \
                 EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT XDG_CURRENT_DESKTOP
         else
-            _lxc_push_env PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
+            _dbx_push_env PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
         fi
 
-        if [ "$_lxc_restart_autostart" -eq 1 ]; then
-            systemctl --user restart --no-block container-autostart.target >/dev/null 2>&1 || true
-        elif [ "$_lxc_update_graphical" -eq 1 ]; then
-            systemctl --user start --no-block container-autostart.target >/dev/null 2>&1 || true
+        if [ "$_dbx_restart_autostart" -eq 1 ]; then
+            systemctl --user restart --no-block deskbox-autostart.target >/dev/null 2>&1 || true
+        elif [ "$_dbx_update_graphical" -eq 1 ]; then
+            systemctl --user start --no-block deskbox-autostart.target >/dev/null 2>&1 || true
         fi
-        unset -f _lxc_push_env
-        unset _lxc_cnt _var _val _lxc_update_graphical _lxc_restart_autostart _lxc_sock _lxc_cur_id _lxc_stamp _lxc_prev_sock _lxc_prev_id _lxc_prev_alive _lxc_prev_now
+        unset -f _dbx_push_env
+        unset _dbx_cnt _var _val _dbx_update_graphical _dbx_restart_autostart _dbx_sock _dbx_cur_id _dbx_stamp _dbx_prev_sock _dbx_prev_id _dbx_prev_alive _dbx_prev_now
     fi
 fi

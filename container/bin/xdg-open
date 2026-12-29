@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Host-first URI dispatcher with container fallback.
-# Override per app/command: LXC_LOCAL_XDG_OPEN=1 <app>
-# Override per URI scheme:  add scheme (one per line) to ~/.config/lxc-local-schemes
+# Override per app/command: DESKBOX_LOCAL_XDG_OPEN=1 <app>
+# Override per URI scheme:  add scheme (one per line) to ~/.config/deskbox-local-schemes
 set -euo pipefail
 
 if [ $# -eq 1 ] && [[ "$1" =~ ^([a-zA-Z][a-zA-Z0-9+.-]*): ]] && [[ "$1" != file://* ]]; then
     scheme="${BASH_REMATCH[1],,}"
-    force_local="${LXC_LOCAL_XDG_OPEN:-0}"
+    force_local="${DESKBOX_LOCAL_XDG_OPEN:-0}"
 
     if [ "$force_local" != "1" ]; then
-        for cfg in "$HOME/.config/lxc-local-schemes" /etc/lxc-local-schemes; do
+        for cfg in "$HOME/.config/deskbox-local-schemes" /etc/deskbox-local-schemes; do
             if [ -r "$cfg" ] && grep -qxF "$scheme" "$cfg" 2>/dev/null; then
                 force_local=1
                 break

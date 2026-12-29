@@ -1,0 +1,14 @@
+// Allow any active local user to enter deskbox containers via the
+// scoped deskbox-run-helper without a password prompt. deskbox-run-helper
+// enforces PKEXEC_UID matching and mirrors host wheel/sudo membership.
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.policykit.exec") {
+        var prog = action.lookup("program");
+        if ((prog === "/usr/local/libexec/deskbox-run-helper" ||
+             prog === "/var/usrlocal/libexec/deskbox-run-helper") &&
+            subject.local &&
+            subject.active) {
+            return polkit.Result.YES;
+        }
+    }
+});

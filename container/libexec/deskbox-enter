@@ -38,15 +38,15 @@ elif [ -n "$HOST_SID" ] && [ -f "/host/run/systemd/sessions/${HOST_SID}" ]; then
 fi
 
 if [ "$NEED_ANCHOR" -eq 1 ] && command -v systemctl >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
-    ANCHOR="container-session-${CUSER}-${HOST_SID}.service"
+    ANCHOR="deskbox-session-${CUSER}-${HOST_SID}.service"
     if ! systemctl is-active --quiet "$ANCHOR"; then
         systemctl reset-failed "$ANCHOR" >/dev/null 2>&1 || true
 
         systemd-run --no-block \
             --unit="$ANCHOR" \
-            --description="Container logind session for ${CUSER} (host session ${HOST_SID})" \
+            --description="deskbox logind session for ${CUSER} (host session ${HOST_SID})" \
             -p "User=${CUSER}" \
-            -p "PAMName=container-session" \
+            -p "PAMName=deskbox-session" \
             -p "Type=simple" \
             -p "KillMode=control-group" \
             -p "CollectMode=inactive-or-failed" \
@@ -58,7 +58,7 @@ if [ "$NEED_ANCHOR" -eq 1 ] && command -v systemctl >/dev/null 2>&1 && command -
             -E "DISPLAY=${DISPLAY:-}" \
             -E "XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-}" \
             -E "XAUTHORITY=${XAUTHORITY:-}" \
-            /usr/local/libexec/lxc-session-anchor >/dev/null 2>&1 || true
+            /usr/local/libexec/deskbox-session-anchor >/dev/null 2>&1 || true
     fi
 
     SID=""

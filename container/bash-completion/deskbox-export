@@ -1,5 +1,5 @@
-# Bash completion for lxc-export
-_lxc_export() {
+# Bash completion for deskbox-export
+_deskbox_export() {
     local cur prev
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
@@ -32,4 +32,4 @@ _lxc_export() {
     fi
 }
 
-complete -F _lxc_export lxc-export
+complete -F _deskbox_export deskbox-export
