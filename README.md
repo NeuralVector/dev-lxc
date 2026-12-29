@@ -11,6 +11,8 @@ Rootful, systemd-backed Fedora workstation container built on raw LXC for Fedora
 ├── uninstall.sh                                    # Removes container, host services, exported apps, and local images
 ├── dbus-router/
 │   └── dbus-router.cpp                             # Zero-dependency C++17 dual-bus D-Bus router (deskbox-dbus-router)
+├── display-proxy/
+│   └── display-proxy.cpp                           # Fail-open C++17 Wayland & X11 title-tagging proxy (deskbox-display-proxy)
 ├── host/
 │   ├── deskbox-dbus-proxy.service                  # Host session bus xdg-dbus-proxy (%t/deskbox-bus)
 │   ├── deskbox-sys-dbus-proxy.service              # Filtered host system bus proxy (%t/deskbox-sys-bus)
@@ -46,6 +48,8 @@ Rootful, systemd-backed Fedora workstation container built on raw LXC for Fedora
     │   └── user/
     │       ├── deskbox-dbus-router.service         # Dual-bus session D-Bus router (%t/deskbox-router)
     │       ├── deskbox-sys-dbus-router.service     # Dual-bus system D-Bus router (%t/deskbox-sys-router)
+    │       ├── deskbox-wayland-proxy.service       # Fail-open Wayland title-tagging proxy (%t/deskbox-wayland)
+    │       ├── deskbox-x11-proxy.service           # Fail-open X11/XWayland title-tagging proxy (/tmp/.X11-unix/X1xx)
     │       └── deskbox-autostart.target            # Wrapper to start xdg-desktop-autostart.target
     └── tmpfiles.d/
         └── host-links.conf                         # Symlinks /run/host, /run/udev, /run/media -> /host
@@ -82,6 +86,7 @@ deskbox-run dev <command...>  # run a single command inside dev
 - **URI opening (`xdg-open`):** Non-`file://` URI schemes (`http://`, `https://`, `mailto:`, `magnet:`, custom OAuth schemes) open on the host first and fall back to the container if unhandled.
   - Per-app override: `DESKBOX_LOCAL_XDG_OPEN=1 <app>`
   - Persistent per-scheme override: add scheme names (one per line, e.g. `vscode`) to `~/.config/deskbox-local-schemes` or `/etc/deskbox-local-schemes`.
+- **Window title indicator (`[<container>]`):** Both Wayland (`xdg_toplevel.set_title`) and X11/XWayland (`WM_NAME` / `_NET_WM_NAME`) windows automatically append ` [<container>]` to their title via `deskbox-display-proxy`. If a proxy is unavailable or encounters unexpected protocol traffic, sessions and connections fail open to the direct host display socket. Set `DESKBOX_NO_TITLE_TAG=1` to bypass the proxy for a session.
 - **Direct host system D-Bus alias:** `host-dbus <cmd>`
 
 ### Uninstall
@@ -96,3 +101,4 @@ deskbox-run dev <command...>  # run a single command inside dev
 - **Namespaces & `/host`:** Shares `user`, `net`, and `ipc` with the host (`lxc.namespace.keep = user net ipc`) while keeping a private PID namespace for container `systemd`. Host `/` is recursively bind-mounted at `/host` (with `/run/host` symlinked to `/host` after container `systemd` mounts `/run` tmpfs).
 - **Dual-Bus Session D-Bus (`deskbox-dbus-router.service`):** C++17 router (`dbus-router.cpp`) with SASL `EXTERNAL` + `SCM_RIGHTS` FD passing and XDG portal request/session path rewriting. Listens on `/run/user/$UID/deskbox-router`, routing host portals, notifications, secrets, screensaver, StatusNotifierWatcher, `org.freedesktop.Flatpak.*`, and incoming host `MethodCall`s (MPRIS) to `/host/run/user/$UID/deskbox-bus` (`deskbox-dbus-proxy.service`) while keeping container FileChooser and all other session traffic local to `/run/user/$UID/bus`.
 - **Dual-Bus System D-Bus (`deskbox-sys-dbus-router.service`):** Second `deskbox-dbus-router` instance on `/run/user/$UID/deskbox-sys-router`, routing `org.freedesktop.NetworkManager.*`, `org.fedoraproject.FirewallD1.*`, `org.bluez.*`, `org.freedesktop.UPower.*`, and `org.freedesktop.UDisks2.*` through the host's filtered `deskbox-sys-dbus-proxy.service` (so host `polkitd` sees an active host graphical session), while keeping container `polkitd`, `systemd`, `libvirtd`, and `snapd` on `/run/dbus/system_bus_socket`.
+- **Fail-Open Display Title Proxy (`deskbox-wayland-proxy.service` & `deskbox-x11-proxy.service`):** Zero-dependency C++17 proxy (`display-proxy.cpp`) with `SCM_RIGHTS` FD forwarding (DMA-BUF/SHM/DRI3 stay zero-copy). Rewrites `xdg_toplevel.set_title` on Wayland (`%t/deskbox-wayland`) and `WM_NAME`/`_NET_WM_NAME` `ChangeProperty` requests on X11 (`/tmp/.X11-unix/X100..299`, with `xauth` cookie mirroring). Falls back to direct passthrough on protocol anomalies and to the raw host display sockets in `99-deskbox-session.sh` if a proxy service is down.

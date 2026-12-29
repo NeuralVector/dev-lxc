@@ -1,6 +1,7 @@
 # Compiled binaries
 dbus-router/dbus-router
 dbus-router/deskbox-dbus-router
+display-proxy/deskbox-display-proxy
 
 # Temporary / editor files
 *.tmp

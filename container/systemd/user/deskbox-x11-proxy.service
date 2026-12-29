@@ -1,0 +1,11 @@
+[Unit]
+Description=X11 Title-Tagging Display Proxy for deskbox
+PartOf=deskbox-autostart.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/rm -f %t/deskbox-x11-display
+ExecStart=/usr/local/bin/deskbox-display-proxy --mode x11 --listen-x11-dir /tmp/.X11-unix --state-file %t/deskbox-x11-display --upstream-display ${DESKBOX_HOST_DISPLAY}
+ExecStopPost=/usr/bin/rm -f %t/deskbox-x11-display
+Restart=on-failure
+RestartSec=1s

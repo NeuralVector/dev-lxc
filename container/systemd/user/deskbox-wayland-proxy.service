@@ -1,0 +1,11 @@
+[Unit]
+Description=Wayland Title-Tagging Display Proxy for deskbox
+PartOf=deskbox-autostart.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/rm -f %t/deskbox-wayland
+ExecStart=/usr/local/bin/deskbox-display-proxy --mode wayland --listen %t/deskbox-wayland --upstream /host/run/user/%U/${DESKBOX_HOST_WAYLAND_DISPLAY}
+ExecStopPost=/usr/bin/rm -f %t/deskbox-wayland
+Restart=on-failure
+RestartSec=1s

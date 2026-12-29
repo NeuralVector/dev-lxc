@@ -50,8 +50,8 @@ if [ "$(id -u)" -ge 1000 ]; then
             if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$HOST_RUN/$WAYLAND_DISPLAY" ]; then
                 _dbx_sock="$HOST_RUN/$WAYLAND_DISPLAY"
             elif [ -n "${DISPLAY:-}" ]; then
-                _dbx_sock="/tmp/.X11-unix/X${DISPLAY#:}"
-                _dbx_sock="${_dbx_sock%%.*}"
+                _dbx_disp_num="${DISPLAY#:}"
+                _dbx_sock="/tmp/.X11-unix/X${_dbx_disp_num%%.*}"
             fi
             _dbx_cur_id=""
             [ -n "$_dbx_sock" ] && [ -S "$_dbx_sock" ] && _dbx_cur_id="$(stat -c '%i:%Z' "$_dbx_sock" 2>/dev/null || true)"
@@ -81,6 +81,60 @@ if [ "$(id -u)" -ge 1000 ]; then
             fi
         fi
 
+        # Optional fail-open Wayland & X11 title-tagging proxies (falls back to direct host sockets)
+        if [ "$_dbx_update_graphical" -eq 1 ] && [ "${DESKBOX_NO_TITLE_TAG:-0}" != "1" ] && [ -x /usr/local/bin/deskbox-display-proxy ]; then
+            if [ -n "${WAYLAND_DISPLAY:-}" ] && [ "$WAYLAND_DISPLAY" != "deskbox-wayland" ] && [ -S "$HOST_RUN/$WAYLAND_DISPLAY" ]; then
+                if [ "$_dbx_restart_autostart" -eq 1 ] || ! systemctl --user is-active --quiet deskbox-wayland-proxy.service; then
+                    systemctl --user set-environment "DESKBOX_HOST_WAYLAND_DISPLAY=$WAYLAND_DISPLAY" >/dev/null 2>&1 || true
+                    systemctl --user restart --no-block deskbox-wayland-proxy.service >/dev/null 2>&1 || true
+                    _dbx_w=0
+                    while [ "$_dbx_w" -lt 10 ] && [ ! -S "$LOCAL_RUN/deskbox-wayland" ]; do
+                        sleep 0.05
+                        _dbx_w=$((_dbx_w + 1))
+                    done
+                fi
+                if [ -S "$LOCAL_RUN/deskbox-wayland" ] && systemctl --user is-active --quiet deskbox-wayland-proxy.service; then
+                    export WAYLAND_DISPLAY="deskbox-wayland"
+                fi
+            fi
+
+            if [ -n "${DISPLAY:-}" ]; then
+                _dbx_disp_num="${DISPLAY#:}"
+                _dbx_disp_num="${_dbx_disp_num%%.*}"
+                _dbx_host_x11="/tmp/.X11-unix/X$_dbx_disp_num"
+                _dbx_cur_proxy_disp=""
+                [ -r "$LOCAL_RUN/deskbox-x11-display" ] && IFS= read -r _dbx_cur_proxy_disp < "$LOCAL_RUN/deskbox-x11-display" || true
+                if [ -S "$_dbx_host_x11" ] && [ "$DISPLAY" != "$_dbx_cur_proxy_disp" ]; then
+                    if [ "$_dbx_restart_autostart" -eq 1 ] || ! systemctl --user is-active --quiet deskbox-x11-proxy.service; then
+                        systemctl --user set-environment "DESKBOX_HOST_DISPLAY=$DISPLAY" >/dev/null 2>&1 || true
+                        systemctl --user restart --no-block deskbox-x11-proxy.service >/dev/null 2>&1 || true
+                        _dbx_w=0
+                        while [ "$_dbx_w" -lt 10 ] && [ ! -r "$LOCAL_RUN/deskbox-x11-display" ]; do
+                            sleep 0.05
+                            _dbx_w=$((_dbx_w + 1))
+                        done
+                    fi
+                    if [ -r "$LOCAL_RUN/deskbox-x11-display" ] && systemctl --user is-active --quiet deskbox-x11-proxy.service; then
+                        _dbx_proxy_disp=""
+                        IFS= read -r _dbx_proxy_disp < "$LOCAL_RUN/deskbox-x11-display" || true
+                        _dbx_proxy_x11="/tmp/.X11-unix/X${_dbx_proxy_disp#:}"
+                        if [ -n "$_dbx_proxy_disp" ] && [ -S "$_dbx_proxy_x11" ]; then
+                            if [ -n "${XAUTHORITY:-}" ] && [ -r "$XAUTHORITY" ] && command -v xauth >/dev/null 2>&1; then
+                                _dbx_xauth_out="$LOCAL_RUN/deskbox-xauth"
+                                cp -f "$XAUTHORITY" "$_dbx_xauth_out" 2>/dev/null || true
+                                chmod 600 "$_dbx_xauth_out" 2>/dev/null || true
+                                xauth -f "$XAUTHORITY" nlist "$DISPLAY" 2>/dev/null | \
+                                    sed -e 's/^..../ffff/' | \
+                                    xauth -f "$_dbx_xauth_out" nmerge - >/dev/null 2>&1 || true
+                                export XAUTHORITY="$_dbx_xauth_out"
+                            fi
+                            export DISPLAY="$_dbx_proxy_disp"
+                        fi
+                    fi
+                fi
+            fi
+        fi
+
         _dbx_push_env() {
             _dbx_cnt=$#
             while [ "$_dbx_cnt" -gt 0 ]; do
@@ -95,7 +149,7 @@ if [ "$(id -u)" -ge 1000 ]; then
 
         if [ "$_dbx_update_graphical" -eq 1 ]; then
             _dbx_push_env PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS \
-                WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_ID \
+                WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_SESSION_TYPE XDG_SESSION_ID \
                 EGL_PLATFORM QT_QPA_PLATFORM SDL_VIDEODRIVER ELECTRON_OZONE_PLATFORM_HINT XDG_CURRENT_DESKTOP
         else
             _dbx_push_env PULSE_SERVER DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
@@ -107,6 +161,6 @@ if [ "$(id -u)" -ge 1000 ]; then
             systemctl --user start --no-block deskbox-autostart.target >/dev/null 2>&1 || true
         fi
         unset -f _dbx_push_env
-        unset _dbx_cnt _var _val _dbx_update_graphical _dbx_restart_autostart _dbx_sock _dbx_cur_id _dbx_stamp _dbx_prev_sock _dbx_prev_id _dbx_prev_alive _dbx_prev_now
+        unset _dbx_cnt _var _val _dbx_update_graphical _dbx_restart_autostart _dbx_sock _dbx_cur_id _dbx_stamp _dbx_prev_sock _dbx_prev_id _dbx_prev_alive _dbx_prev_now _dbx_w _dbx_disp_num _dbx_cur_proxy_disp _dbx_host_x11 _dbx_proxy_disp _dbx_proxy_x11 _dbx_xauth_out
     fi
 fi

@@ -62,10 +62,13 @@ REQUIRED_FILES=(
     "container/xdg-desktop-portal/portals.conf"
     "container/systemd/user/deskbox-dbus-router.service"
     "container/systemd/user/deskbox-sys-dbus-router.service"
+    "container/systemd/user/deskbox-wayland-proxy.service"
+    "container/systemd/user/deskbox-x11-proxy.service"
     "container/systemd/user/deskbox-autostart.target"
     "container/systemd/user/xdg-desktop-portal.service.d/10-container-bus.conf"
     "container/systemd/user/xdg-desktop-portal-gtk.service.d/10-container-bus.conf"
     "dbus-router/dbus-router.cpp"
+    "display-proxy/display-proxy.cpp"
 )
 
 for rel in "${REQUIRED_FILES[@]}"; do
@@ -115,15 +118,24 @@ sed \
     "$SCRIPT_DIR/lxc/work.conf.tmpl" > "$TMP_WORK_CONF"
 [ -d /sys/kernel/security/apparmor ] || sed -i '/^lxc\.apparmor\.profile/d' "$TMP_WORK_CONF"
 
-# Build dbus-router on the host when g++ is available, or reuse a prebuilt binary
+# Build C++ helpers on the host when g++ is available, or reuse prebuilt binaries
 ROUTER_BIN=""
+DISPLAY_PROXY_BIN=""
 if command -v g++ >/dev/null 2>&1; then
-    echo "Compiling dbus-router..."
+    echo "Compiling dbus-router and display-proxy..."
     ROUTER_BIN="$TMP_DIR/deskbox-dbus-router"
     g++ -std=c++17 -O2 -Wall -Wextra -pthread "$SCRIPT_DIR/dbus-router/dbus-router.cpp" -o "$ROUTER_BIN"
-elif [ -x "$SCRIPT_DIR/dbus-router/deskbox-dbus-router" ] && [ "$SCRIPT_DIR/dbus-router/deskbox-dbus-router" -nt "$SCRIPT_DIR/dbus-router/dbus-router.cpp" ]; then
-    echo "Using prebuilt dbus-router/deskbox-dbus-router (host g++ not found)."
-    ROUTER_BIN="$SCRIPT_DIR/dbus-router/deskbox-dbus-router"
+    DISPLAY_PROXY_BIN="$TMP_DIR/deskbox-display-proxy"
+    g++ -std=c++17 -O2 -Wall -Wextra -pthread "$SCRIPT_DIR/display-proxy/display-proxy.cpp" -o "$DISPLAY_PROXY_BIN"
+else
+    if [ -x "$SCRIPT_DIR/dbus-router/deskbox-dbus-router" ] && [ "$SCRIPT_DIR/dbus-router/deskbox-dbus-router" -nt "$SCRIPT_DIR/dbus-router/dbus-router.cpp" ]; then
+        echo "Using prebuilt dbus-router/deskbox-dbus-router (host g++ not found)."
+        ROUTER_BIN="$SCRIPT_DIR/dbus-router/deskbox-dbus-router"
+    fi
+    if [ -x "$SCRIPT_DIR/display-proxy/deskbox-display-proxy" ] && [ "$SCRIPT_DIR/display-proxy/deskbox-display-proxy" -nt "$SCRIPT_DIR/display-proxy/display-proxy.cpp" ]; then
+        echo "Using prebuilt display-proxy/deskbox-display-proxy (host g++ not found)."
+        DISPLAY_PROXY_BIN="$SCRIPT_DIR/display-proxy/deskbox-display-proxy"
+    fi
 fi
 
 IMAGE_TAG="localhost/deskbox:fedora-${RELEASE}"
@@ -149,7 +161,7 @@ EXPORT_CID=""
 echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONTAINER' (fedora:$RELEASE)..."
 "${ELEVATE[@]}" bash -euo pipefail -c '
     SCRIPT_DIR="$1" CONTAINER="$2"
-    TMP_BASE_CONF="$3" TMP_WORK_CONF="$4" ROUTER_BIN="$5" ROOTFS_TAR="$6"
+    TMP_BASE_CONF="$3" TMP_WORK_CONF="$4" ROUTER_BIN="$5" DISPLAY_PROXY_BIN="$6" ROOTFS_TAR="$7"
     LXC_DIR="/var/lib/lxc/$CONTAINER"
     ROOTFS="$LXC_DIR/rootfs"
 
@@ -215,6 +227,10 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
         "$ROOTFS/etc/systemd/user/deskbox-dbus-router.service"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/deskbox-sys-dbus-router.service" \
         "$ROOTFS/etc/systemd/user/deskbox-sys-dbus-router.service"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/user/deskbox-wayland-proxy.service" \
+        "$ROOTFS/etc/systemd/user/deskbox-wayland-proxy.service"
+    install -Dm644 "$SCRIPT_DIR/container/systemd/user/deskbox-x11-proxy.service" \
+        "$ROOTFS/etc/systemd/user/deskbox-x11-proxy.service"
     install -Dm644 "$SCRIPT_DIR/container/xdg-desktop-portal/portals.conf" \
         "$ROOTFS/etc/xdg-desktop-portal/portals.conf"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/deskbox-autostart.target" \
@@ -235,11 +251,16 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
     ln -sfn ../deskbox-dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/deskbox-dbus-router.service"
     ln -sfn ../deskbox-sys-dbus-router.service "$ROOTFS/etc/systemd/user/default.target.wants/deskbox-sys-dbus-router.service"
 
-    # Install deskbox-dbus-router binary (or source for in-container build fallback)
+    # Install deskbox-dbus-router and deskbox-display-proxy binaries (or sources for in-container build)
     if [ -n "$ROUTER_BIN" ] && [ -f "$ROUTER_BIN" ]; then
         install -Dm755 "$ROUTER_BIN" "$ROOTFS/usr/local/bin/deskbox-dbus-router"
     else
         install -Dm644 "$SCRIPT_DIR/dbus-router/dbus-router.cpp" "$ROOTFS/usr/local/src/dbus-router.cpp"
+    fi
+    if [ -n "$DISPLAY_PROXY_BIN" ] && [ -f "$DISPLAY_PROXY_BIN" ]; then
+        install -Dm755 "$DISPLAY_PROXY_BIN" "$ROOTFS/usr/local/bin/deskbox-display-proxy"
+    else
+        install -Dm644 "$SCRIPT_DIR/display-proxy/display-proxy.cpp" "$ROOTFS/usr/local/src/display-proxy.cpp"
     fi
 
     # Mask conflicting system & global user units before first boot
@@ -272,19 +293,26 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
 
     lxc-start -n "$CONTAINER" </dev/null
 
-    if [ ! -x "$ROOTFS/usr/local/bin/deskbox-dbus-router" ]; then
+    if [ ! -x "$ROOTFS/usr/local/bin/deskbox-dbus-router" ] || [ ! -x "$ROOTFS/usr/local/bin/deskbox-display-proxy" ]; then
         if lxc-attach -n "$CONTAINER" -- command -v g++ >/dev/null 2>&1; then
-            echo "    Compiling deskbox-dbus-router inside container..."
-            lxc-attach -n "$CONTAINER" -- g++ -std=c++17 -O2 -Wall -Wextra -pthread \
-                /usr/local/src/dbus-router.cpp -o /usr/local/bin/deskbox-dbus-router </dev/null
+            if [ ! -x "$ROOTFS/usr/local/bin/deskbox-dbus-router" ]; then
+                echo "    Compiling deskbox-dbus-router inside container..."
+                lxc-attach -n "$CONTAINER" -- g++ -std=c++17 -O2 -Wall -Wextra -pthread \
+                    /usr/local/src/dbus-router.cpp -o /usr/local/bin/deskbox-dbus-router </dev/null
+            fi
+            if [ ! -x "$ROOTFS/usr/local/bin/deskbox-display-proxy" ]; then
+                echo "    Compiling deskbox-display-proxy inside container..."
+                lxc-attach -n "$CONTAINER" -- g++ -std=c++17 -O2 -Wall -Wextra -pthread \
+                    /usr/local/src/display-proxy.cpp -o /usr/local/bin/deskbox-display-proxy </dev/null
+            fi
         else
-            echo "    Warning: g++ not found on host or container; deskbox-dbus-router was not built." >&2
-            echo "    Source saved to /usr/local/src/dbus-router.cpp inside the container." >&2
+            echo "    Warning: g++ not found on host or container; C++ helpers were not built." >&2
+            echo "    Sources saved under /usr/local/src/ inside the container." >&2
         fi
     fi
 
 ' _ "$SCRIPT_DIR" "$CONTAINER" \
-    "$TMP_BASE_CONF" "$TMP_WORK_CONF" "$ROUTER_BIN" "$ROOTFS_TAR"
+    "$TMP_BASE_CONF" "$TMP_WORK_CONF" "$ROUTER_BIN" "$DISPLAY_PROXY_BIN" "$ROOTFS_TAR"
 
 # Start host D-Bus proxies for the current session
 systemctl --user daemon-reload
