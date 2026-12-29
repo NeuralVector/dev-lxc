@@ -45,6 +45,8 @@ REQUIRED_FILES=(
     "host/deskbox-dbus-proxy.service"
     "host/deskbox-sys-dbus-proxy.service"
     "host/deskbox-run"
+    "host/deskbox-clone"
+    "host/deskbox-rm"
     "host/deskbox-run-helper"
     "host/polkit/50-deskbox-run.rules"
     "container/tmpfiles.d/host-links.conf"
@@ -170,12 +172,19 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
         exit 1
     fi
 
-    mkdir -p "$ROOTFS"
+    mkdir -p "$LXC_DIR"
+    if [ "$(stat -f -c %T /var/lib/lxc 2>/dev/null || echo unknown)" = "btrfs" ] && command -v btrfs >/dev/null 2>&1; then
+        btrfs subvolume create "$ROOTFS" >/dev/null
+    else
+        mkdir -p "$ROOTFS"
+    fi
     tar --numeric-owner --no-xattrs -xpf "$ROOTFS_TAR" -C "$ROOTFS"
     command -v chcon >/dev/null 2>&1 && chcon -R -h -t usr_t "$ROOTFS" >/dev/null 2>&1 || true
 
-    # Install global host launcher, polkit rule, and multi-user D-Bus proxy units
+    # Install global host launchers, polkit rule, and multi-user D-Bus proxy units
     install -Dm755 "$SCRIPT_DIR/host/deskbox-run" /usr/local/bin/deskbox-run
+    install -Dm755 "$SCRIPT_DIR/host/deskbox-clone" /usr/local/bin/deskbox-clone
+    install -Dm755 "$SCRIPT_DIR/host/deskbox-rm" /usr/local/bin/deskbox-rm
     install -Dm755 "$SCRIPT_DIR/host/deskbox-run-helper" /usr/local/libexec/deskbox-run-helper
     install -Dm644 "$SCRIPT_DIR/host/polkit/50-deskbox-run.rules" /etc/polkit-1/rules.d/50-deskbox-run.rules
     install -Dm644 "$SCRIPT_DIR/host/deskbox-dbus-proxy.service" /etc/systemd/user/deskbox-dbus-proxy.service

@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ "$(id -u)" -ne 0 ] || { echo "Error: run deskbox-rm as your normal user, not root/sudo." >&2; exit 1; }
+
+if [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
+    ELEVATE=(sudo)
+elif command -v pkexec >/dev/null 2>&1; then
+    ELEVATE=(pkexec)
+elif command -v sudo >/dev/null 2>&1; then
+    ELEVATE=(sudo)
+else
+    echo "Error: neither sudo nor pkexec found." >&2; exit 1
+fi
+
+FORCE=0
+usage() {
+    cat <<'EOF'
+Usage: deskbox-rm [-f|--force] <container>
+
+Stop and completely remove a single deskbox container along with all of its
+host-exported desktop entries, icons, and CLI wrappers, without affecting
+other containers or host services.
+
+Options:
+  -f, --force  Skip confirmation prompt
+  -h, --help   Show this help
+EOF
+}
+
+POSITIONAL=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -f|--force) FORCE=1 ;;
+        -h|--help)  usage; exit 0 ;;
+        -*)         echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+        *)          POSITIONAL+=("$1") ;;
+    esac
+    shift
+done
+
+if [ "${#POSITIONAL[@]}" -ne 1 ]; then
+    usage >&2
+    exit 1
+fi
+
+CONTAINER="${POSITIONAL[0]}"
+if ! [[ "$CONTAINER" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "Error: invalid container name '$CONTAINER'." >&2
+    exit 1
+fi
+
+if [ "$FORCE" -ne 1 ]; then
+    read -rp "Permanently delete container '$CONTAINER' and its host exports? [y/N]: " ans
+    case "$ans" in
+        y|Y|yes|YES) ;;
+        *) echo "Aborted."; exit 0 ;;
+    esac
+fi
+
+"${ELEVATE[@]}" bash -euo pipefail -c '
+    CONTAINER="$1"
+    LXC_DIR="/var/lib/lxc/$CONTAINER"
+    ROOTFS="$LXC_DIR/rootfs"
+
+    if ! [ -d "$LXC_DIR" ] && ! lxc-info -n "$CONTAINER" >/dev/null 2>&1; then
+        echo "Error: container '\''$CONTAINER'\'' not found." >&2
+        exit 1
+    fi
+
+    lxc-stop -n "$CONTAINER" -k >/dev/null 2>&1 || true
+
+    if lxc-info -n "$CONTAINER" >/dev/null 2>&1; then
+        lxc-destroy -n "$CONTAINER" >/dev/null 2>&1 || true
+    fi
+
+    if [ -d "$LXC_DIR" ]; then
+        if command -v btrfs >/dev/null 2>&1 && btrfs subvolume show "$ROOTFS" >/dev/null 2>&1; then
+            btrfs subvolume delete "$ROOTFS" >/dev/null 2>&1 || true
+        fi
+        rm -rf "$LXC_DIR"
+    fi
+' _ "$CONTAINER"
+
+# Remove desktop entries, private icons, and CLI wrappers exported from this container
+rm -rf "$HOME/.local/share/applications/deskbox/${CONTAINER}"
+rmdir "$HOME/.local/share/applications/deskbox" 2>/dev/null || true
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+
+rm -rf "$HOME/.local/share/icons/deskbox/${CONTAINER}"
+rmdir "$HOME/.local/share/icons/deskbox" 2>/dev/null || true
+
+if [ -d "$HOME/.local/bin" ]; then
+    while IFS= read -r -d '' f; do
+        if grep -qxF "# Exported by deskbox-export from container: ${CONTAINER}" "$f" 2>/dev/null; then
+            rm -f "$f"
+        fi
+    done < <(find "$HOME/.local/bin" -maxdepth 1 -type f -print0 2>/dev/null)
+fi
+
+echo "Removed container '$CONTAINER' and its host exports."

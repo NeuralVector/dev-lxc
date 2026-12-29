@@ -17,6 +17,8 @@ Rootful, systemd-backed Fedora workstation container built on raw LXC for Fedora
 │   ├── deskbox-dbus-proxy.service                  # Host session bus xdg-dbus-proxy (%t/deskbox-bus)
 │   ├── deskbox-sys-dbus-proxy.service              # Filtered host system bus proxy (%t/deskbox-sys-bus)
 │   ├── deskbox-run                                 # Host launcher (starts container, waits, attaches)
+│   ├── deskbox-clone                               # CoW snapshot/clone any container (Btrfs snapshot / reflink)
+│   ├── deskbox-rm                                  # Remove a single container and all of its host exports
 │   ├── deskbox-run-helper                          # Scoped root helper for passwordless multi-user entry
 │   └── polkit/
 │       └── 50-deskbox-run.rules                    # Polkit rule allowing active local users to invoke deskbox-run-helper
@@ -64,10 +66,12 @@ Run as your normal user (never `sudo ./install.sh`):
 ./install.sh -r 45            # override Fedora release
 ```
 
-### Enter & Run Commands
+### Enter, Clone & Clean Up
 ```bash
 deskbox-run dev               # interactive login shell (starts dev if stopped)
 deskbox-run dev <command...>  # run a single command inside dev
+deskbox-clone dev scratch     # instant CoW snapshot of any container (~0 B on Btrfs/XFS)
+deskbox-rm scratch            # delete a single container + all its host exports
 ```
 
 ### Host Integration Inside the Container

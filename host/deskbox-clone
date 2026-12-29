@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ "$(id -u)" -ne 0 ] || { echo "Error: run deskbox-clone as your normal user, not root/sudo." >&2; exit 1; }
+
+if [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
+    ELEVATE=(sudo)
+elif command -v pkexec >/dev/null 2>&1; then
+    ELEVATE=(pkexec)
+elif command -v sudo >/dev/null 2>&1; then
+    ELEVATE=(sudo)
+else
+    echo "Error: neither sudo nor pkexec found." >&2; exit 1
+fi
+
+STOP_SRC=0
+usage() {
+    cat <<'EOF'
+Usage: deskbox-clone [--stop] <source> <dest>
+
+Clone an existing deskbox LXC container using a copy-on-write snapshot
+(Btrfs subvolume snapshot when available, otherwise cp --reflink=auto).
+
+Options:
+  --stop     Temporarily stop <source> before snapshotting (recommended if a
+             database is actively writing) and restart it afterward
+  -h, --help Show this help
+EOF
+}
+
+POSITIONAL=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --stop)    STOP_SRC=1 ;;
+        -h|--help) usage; exit 0 ;;
+        -*)        echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+        *)         POSITIONAL+=("$1") ;;
+    esac
+    shift
+done
+
+if [ "${#POSITIONAL[@]}" -ne 2 ]; then
+    usage >&2
+    exit 1
+fi
+
+SRC="${POSITIONAL[0]}"
+DEST="${POSITIONAL[1]}"
+
+if ! [[ "$SRC" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || ! [[ "$DEST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "Error: container names must match ^[A-Za-z0-9][A-Za-z0-9._-]*$." >&2
+    exit 1
+fi
+if [ "$SRC" = "$DEST" ]; then
+    echo "Error: source and destination container names must differ." >&2
+    exit 1
+fi
+
+"${ELEVATE[@]}" bash -euo pipefail -c '
+    SRC="$1" DEST="$2" STOP_SRC="$3"
+    SRC_DIR="/var/lib/lxc/$SRC"
+    DEST_DIR="/var/lib/lxc/$DEST"
+    SRC_ROOTFS="$SRC_DIR/rootfs"
+    DEST_ROOTFS="$DEST_DIR/rootfs"
+
+    [ -d "$SRC_DIR" ] && [ -f "$SRC_DIR/config" ] && [ -d "$SRC_ROOTFS" ] || {
+        echo "Error: source container '\''$SRC'\'' not found under /var/lib/lxc." >&2
+        exit 1
+    }
+    [ ! -e "$DEST_DIR" ] || {
+        echo "Error: destination container '\''$DEST'\'' already exists." >&2
+        exit 1
+    }
+
+    WAS_RUNNING=0
+    if [ "$STOP_SRC" -eq 1 ] && lxc-info -n "$SRC" -s 2>/dev/null | grep -q "RUNNING"; then
+        echo "Stopping '\''$SRC'\'' for a clean snapshot..."
+        lxc-stop -n "$SRC"
+        WAS_RUNNING=1
+    fi
+
+    cleanup_on_err() {
+        if [ -d "$DEST_DIR" ]; then
+            if command -v btrfs >/dev/null 2>&1 && btrfs subvolume show "$DEST_ROOTFS" >/dev/null 2>&1; then
+                btrfs subvolume delete "$DEST_ROOTFS" >/dev/null 2>&1 || true
+            fi
+            rm -rf "$DEST_DIR"
+        fi
+        if [ "$WAS_RUNNING" -eq 1 ]; then
+            lxc-start -n "$SRC" </dev/null >/dev/null 2>&1 || true
+        fi
+    }
+    trap cleanup_on_err ERR
+
+    mkdir -p "$DEST_DIR"
+
+    FS_TYPE="$(stat -f -c %T /var/lib/lxc 2>/dev/null || echo unknown)"
+    METHOD=""
+    if [ "$FS_TYPE" = "btrfs" ] && command -v btrfs >/dev/null 2>&1; then
+        if btrfs subvolume show "$SRC_ROOTFS" >/dev/null 2>&1; then
+            btrfs subvolume snapshot "$SRC_ROOTFS" "$DEST_ROOTFS" >/dev/null
+            METHOD="btrfs snapshot"
+        else
+            btrfs subvolume create "$DEST_ROOTFS" >/dev/null
+            cp -a --reflink=auto "$SRC_ROOTFS/." "$DEST_ROOTFS/"
+            METHOD="btrfs reflink subvolume"
+        fi
+    else
+        mkdir -p "$DEST_ROOTFS"
+        cp -a --reflink=auto "$SRC_ROOTFS/." "$DEST_ROOTFS/"
+        METHOD="cp --reflink=auto ($FS_TYPE)"
+    fi
+
+    if [ "$WAS_RUNNING" -eq 1 ]; then
+        lxc-start -n "$SRC" </dev/null
+        WAS_RUNNING=0
+    fi
+
+    # Rewrite LXC config files for the cloned container
+    sed \
+        -e "s|/var/lib/lxc/${SRC}|/var/lib/lxc/${DEST}|g" \
+        -e "s|^lxc\.uts\.name = ${SRC}$|lxc.uts.name = ${DEST}|" \
+        "$SRC_DIR/config" > "$DEST_DIR/config"
+    chmod 644 "$DEST_DIR/config"
+
+    if [ -f "$SRC_DIR/work.conf" ]; then
+        sed \
+            -e "s|/var/lib/lxc/${SRC}|/var/lib/lxc/${DEST}|g" \
+            -e "s|^lxc\.start\.auto = 1$|lxc.start.auto = 0|" \
+            "$SRC_DIR/work.conf" > "$DEST_DIR/work.conf"
+        chmod 644 "$DEST_DIR/work.conf"
+    fi
+
+    if [ -f "$SRC_DIR/autodev-hook.sh" ]; then
+        install -Dm755 "$SRC_DIR/autodev-hook.sh" "$DEST_DIR/autodev-hook.sh"
+    fi
+
+    # Reset container identity so systemd, hostname, and title tags are unique
+    rm -f "$DEST_ROOTFS/etc/machine-id"
+    : > "$DEST_ROOTFS/etc/machine-id"
+    printf "%s\n" "$DEST" > "$DEST_ROOTFS/etc/hostname"
+    rm -rf "$DEST_ROOTFS/var/log/journal/"* 2>/dev/null || true
+
+    trap - ERR
+    echo "Cloned '\''$SRC'\'' -> '\''$DEST'\'' ($METHOD)."
+' _ "$SRC" "$DEST" "$STOP_SRC"
+
+echo "Run: deskbox-run $DEST"

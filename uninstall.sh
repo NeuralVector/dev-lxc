@@ -43,13 +43,19 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
     CONTAINER="$1"
     if lxc-info -n "$CONTAINER" >/dev/null 2>&1; then
         lxc-stop -n "$CONTAINER" -k >/dev/null 2>&1 || true
-        lxc-destroy -n "$CONTAINER"
+        lxc-destroy -n "$CONTAINER" >/dev/null 2>&1 || true
         echo "    Deleted container '\''$CONTAINER'\''."
-    else
-        echo "    Container '\''$CONTAINER'\'' not found, skipping."
+    fi
+    if [ -d "/var/lib/lxc/$CONTAINER" ]; then
+        if command -v btrfs >/dev/null 2>&1 && btrfs subvolume show "/var/lib/lxc/$CONTAINER/rootfs" >/dev/null 2>&1; then
+            btrfs subvolume delete "/var/lib/lxc/$CONTAINER/rootfs" >/dev/null 2>&1 || true
+        fi
+        rm -rf "/var/lib/lxc/$CONTAINER"
     fi
     if [ -z "$(find /var/lib/lxc -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
         rm -f /usr/local/bin/deskbox-run \
+              /usr/local/bin/deskbox-clone \
+              /usr/local/bin/deskbox-rm \
               /usr/local/libexec/deskbox-run-helper \
               /etc/polkit-1/rules.d/50-deskbox-run.rules \
               /etc/systemd/user/deskbox-dbus-proxy.service \
@@ -58,12 +64,6 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
               /etc/systemd/user/graphical-session.target.wants/deskbox-sys-dbus-proxy.service
     fi
 ' _ "$CONTAINER"
-
-echo "2/2 Stopping host D-Bus proxy services and cleaning up images..."
-systemctl --user stop deskbox-dbus-proxy.service deskbox-sys-dbus-proxy.service >/dev/null 2>&1 || true
-systemctl --user daemon-reload
-rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deskbox-bus" \
-      "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deskbox-sys-bus"
 
 # Remove desktop entries, private icons, and CLI wrappers exported from this container
 rm -rf "$HOME/.local/share/applications/deskbox/${CONTAINER}"
@@ -79,14 +79,25 @@ if [ -d "$HOME/.local/bin" ]; then
     done < <(find "$HOME/.local/bin" -maxdepth 1 -type f -print0 2>/dev/null)
 fi
 
-if [ "$KEEP_IMAGE" -eq 1 ]; then
-    echo "    Keeping local Podman deskbox images."
-elif command -v podman >/dev/null 2>&1; then
-    mapfile -t imgs < <(podman images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=localhost/deskbox' 2>/dev/null || true)
-    if [ "${#imgs[@]}" -gt 0 ]; then
-        podman rmi -f "${imgs[@]}" >/dev/null
-        echo "    Removed local Podman images: ${imgs[*]}"
+REMAINING="$(find /var/lib/lxc -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -n 1 || true)"
+if [ -z "$REMAINING" ]; then
+    echo "2/2 No containers remain; stopping host D-Bus proxy services and cleaning up images..."
+    systemctl --user stop deskbox-dbus-proxy.service deskbox-sys-dbus-proxy.service >/dev/null 2>&1 || true
+    systemctl --user daemon-reload
+    rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deskbox-bus" \
+          "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deskbox-sys-bus"
+
+    if [ "$KEEP_IMAGE" -eq 1 ]; then
+        echo "    Keeping local Podman deskbox images."
+    elif command -v podman >/dev/null 2>&1; then
+        mapfile -t imgs < <(podman images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=localhost/deskbox' 2>/dev/null || true)
+        if [ "${#imgs[@]}" -gt 0 ]; then
+            podman rmi -f "${imgs[@]}" >/dev/null
+            echo "    Removed local Podman images: ${imgs[*]}"
+        fi
     fi
+else
+    echo "2/2 Other containers remain; keeping host D-Bus proxy services and local images."
 fi
 
 echo "Done."
