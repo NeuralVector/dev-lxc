@@ -22,9 +22,11 @@ Rootful, systemd-backed Fedora workstation container built on raw LXC for Fedora
 └── container/
     ├── bin/
     │   ├── host-exec                               # flatpak-spawn --host -- wrapper
+    │   ├── lxc-export                              # Export container .desktop apps & CLI binaries to host
     │   └── xdg-open                                # Host-first URI dispatcher with container fallback
     ├── bash-completion/
-    │   └── host-exec                               # Dynamic host bash-completion 2.x script
+    │   ├── host-exec                               # Dynamic host bash-completion 2.x script
+    │   └── lxc-export                              # Bash completion for lxc-export
     ├── profile.d/
     │   └── 99-host-session.sh                      # Wayland, PipeWire, D-Bus routers, XDG autostart
     ├── systemd/
@@ -61,6 +63,13 @@ lxc-run dev <command...>      # run a single command inside dev
 - **URI opening (`xdg-open`):** Non-`file://` URI schemes (`http://`, `https://`, `mailto:`, `magnet:`, custom OAuth schemes) open on the host first and fall back to the container if unhandled.
   - Per-app override: `LXC_LOCAL_XDG_OPEN=1 <app>`
   - Persistent per-scheme override: add scheme names (one per line, e.g. `vscode`) to `~/.config/lxc-local-schemes` or `/etc/lxc-local-schemes`.
+- **Export apps & binaries to the host (`lxc-export`):**
+  ```bash
+  lxc-export --app gemini-desktop        # export .desktop launcher + icons to host
+  lxc-export --bin nvim                  # export CLI wrapper to host ~/.local/bin
+  lxc-export --list                      # list exported apps & binaries
+  lxc-export --app gemini-desktop -d     # remove exported app from host
+  ```
 - **Direct host system D-Bus alias:** `host-dbus <cmd>`
 
 ### Uninstall

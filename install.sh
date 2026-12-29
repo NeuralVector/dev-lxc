@@ -51,11 +51,13 @@ REQUIRED_FILES=(
     "container/environment.d/10-user-path.conf"
     "container/profile.d/99-host-session.sh"
     "container/bin/host-exec"
+    "container/bin/lxc-export"
     "container/bin/xdg-open"
     "container/libexec/lxc-enter"
     "container/libexec/lxc-session-anchor"
     "container/pam.d/container-session"
     "container/bash-completion/host-exec"
+    "container/bash-completion/lxc-export"
     "container/systemd/system/session-.scope.d/10-delegate.conf"
     "container/xdg-desktop-portal/portals.conf"
     "container/systemd/user/dbus-router.service"
@@ -193,6 +195,8 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
         "$ROOTFS/etc/profile.d/99-host-session.sh"
     install -Dm755 "$SCRIPT_DIR/container/bin/host-exec" \
         "$ROOTFS/usr/local/bin/host-exec"
+    install -Dm755 "$SCRIPT_DIR/container/bin/lxc-export" \
+        "$ROOTFS/usr/local/bin/lxc-export"
     install -Dm755 "$SCRIPT_DIR/container/bin/xdg-open" \
         "$ROOTFS/usr/local/bin/xdg-open"
     install -Dm755 "$SCRIPT_DIR/container/libexec/lxc-enter" \
@@ -203,6 +207,8 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
         "$ROOTFS/etc/pam.d/container-session"
     install -Dm644 "$SCRIPT_DIR/container/bash-completion/host-exec" \
         "$ROOTFS/usr/share/bash-completion/completions/host-exec"
+    install -Dm644 "$SCRIPT_DIR/container/bash-completion/lxc-export" \
+        "$ROOTFS/usr/share/bash-completion/completions/lxc-export"
     install -Dm644 "$SCRIPT_DIR/container/systemd/system/session-.scope.d/10-delegate.conf" \
         "$ROOTFS/etc/systemd/system/session-.scope.d/10-delegate.conf"
     install -Dm644 "$SCRIPT_DIR/container/systemd/user/dbus-router.service" \

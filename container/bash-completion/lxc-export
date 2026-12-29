@@ -1,0 +1,35 @@
+# Bash completion for lxc-export
+_lxc_export() {
+    local cur prev
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    case "$prev" in
+        -a|--app)
+            local apps="" dir f
+            for dir in "$HOME/.local/share/applications" /usr/local/share/applications /usr/share/applications; do
+                [ -d "$dir" ] || continue
+                for f in "$dir"/*.desktop; do
+                    [ -f "$f" ] || continue
+                    apps+="$(basename "$f" .desktop)"$'\n'
+                done
+            done
+            mapfile -t COMPREPLY < <(compgen -W "$apps" -- "$cur")
+            return 0
+            ;;
+        -b|--bin)
+            mapfile -t COMPREPLY < <(compgen -c -- "$cur")
+            return 0
+            ;;
+        -ep|--export-path)
+            mapfile -t COMPREPLY < <(compgen -d -- "$cur")
+            return 0
+            ;;
+    esac
+
+    if [[ "$cur" == -* ]]; then
+        mapfile -t COMPREPLY < <(compgen -W "-a --app -b --bin -d --delete -l --list --list-apps --list-binaries -e --extra-flags -ep --export-path --no-label --force -h --help" -- "$cur")
+    fi
+}
+
+complete -F _lxc_export lxc-export

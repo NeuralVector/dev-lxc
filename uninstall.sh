@@ -70,6 +70,24 @@ rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-bus" \
       "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/lxc-sys-bus"
 rm -f "$HOME/.local/bin/lxc-run"
 
+# Remove desktop entries, private icons, and CLI wrappers exported from this container
+if [ -d "$HOME/.local/share/applications" ]; then
+    while IFS= read -r -d '' f; do
+        if grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null; then
+            rm -f "$f"
+        fi
+    done < <(find "$HOME/.local/share/applications" -maxdepth 1 -type f -name "${CONTAINER}-*.desktop" -print0 2>/dev/null)
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+fi
+rm -rf "$HOME/.local/share/icons/lxc-export/${CONTAINER}"
+if [ -d "$HOME/.local/bin" ]; then
+    while IFS= read -r -d '' f; do
+        if grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null; then
+            rm -f "$f"
+        fi
+    done < <(find "$HOME/.local/bin" -maxdepth 1 -type f -print0 2>/dev/null)
+fi
+
 if [ "$KEEP_IMAGE" -eq 1 ]; then
     echo "    Keeping local Podman dev-lxc images."
 elif command -v podman >/dev/null 2>&1; then

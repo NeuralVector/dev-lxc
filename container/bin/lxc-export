@@ -1,0 +1,444 @@
+#!/usr/bin/env bash
+# Export GUI applications (.desktop) and CLI binaries from a dev-lxc container to the host.
+set -euo pipefail
+
+CONTAINER="$(cat /etc/hostname 2>/dev/null || hostname)"
+HOST_PREFIX="/host"
+LXC_RUN="/usr/local/bin/lxc-run"
+
+usage() {
+    cat <<'EOF'
+Usage: lxc-export [options]
+
+Export GUI applications (.desktop files) or CLI binaries from this container to the host.
+
+Options:
+  -a, --app <name|path>      Export a .desktop application (name, desktop ID, or full path)
+  -b, --bin <name|path>      Export a CLI binary (name in PATH or full path)
+  -d, --delete               Remove a previously exported app or binary
+  -l, --list                 List exported apps and binaries for this container
+      --list-apps            List exported .desktop apps for this container
+      --list-binaries        List exported CLI binaries for this container
+  -e, --extra-flags <flags>  Extra arguments inserted into Exec= or CLI wrapper
+  -ep, --export-path <dir>   Host destination directory for --bin (default: ~/.local/bin)
+      --no-label             Do not append " (on <container>)" to exported app Name=
+      --force                Overwrite an existing non-lxc-export binary in --export-path
+  -h, --help                 Show this help
+EOF
+}
+
+resolve_host_home() {
+    local uid h=""
+    uid="$(id -u)"
+    if [ -r "${HOST_PREFIX}/etc/passwd" ]; then
+        h="$(awk -F: -v u="$uid" '$3==u{print $6; exit}' "${HOST_PREFIX}/etc/passwd" || true)"
+    fi
+    if [ -z "$h" ] && command -v host-exec >/dev/null 2>&1; then
+        h="$(host-exec sh -c 'printf %s "$HOME"' 2>/dev/null || true)"
+    fi
+    [ -n "$h" ] || { echo "Error: could not determine host home directory." >&2; exit 1; }
+    [ -d "${HOST_PREFIX}${h}" ] || { echo "Error: host home '${HOST_PREFIX}${h}' is not accessible." >&2; exit 1; }
+    printf '%s\n' "$h"
+}
+
+refresh_host_desktop_db() {
+    local host_home="$1"
+    command -v host-exec >/dev/null 2>&1 || return 0
+    host-exec sh -c '
+        command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$1/.local/share/applications" >/dev/null 2>&1 || true
+        command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "$1/.local/share/icons/hicolor" ] && gtk-update-icon-cache -f -t "$1/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+    ' _ "$host_home" >/dev/null 2>&1 || true
+}
+
+find_desktop_file() {
+    local query="$1"
+    if [ -f "$query" ]; then
+        readlink -f "$query"
+        return 0
+    fi
+
+    local dirs=(
+        "$HOME/.local/share/applications"
+        "/usr/local/share/applications"
+        "/usr/share/applications"
+        "$HOME/.local/share/flatpak/exports/share/applications"
+        "/var/lib/flatpak/exports/share/applications"
+    )
+    local q_base="${query%.desktop}"
+    local q_lower="${q_base,,}"
+    local exact=""
+    local matches=()
+    local dir f base base_lower name_val
+
+    for dir in "${dirs[@]}"; do
+        [ -d "$dir" ] || continue
+        if [ -f "${dir}/${q_base}.desktop" ]; then
+            exact="${dir}/${q_base}.desktop"
+            break
+        fi
+        while IFS= read -r -d '' f; do
+            base="$(basename "$f" .desktop)"
+            base_lower="${base,,}"
+            name_val="$(awk -F= '/^\[Desktop Entry\]/{in_de=1; next} /^\[/{in_de=0} in_de && /^Name=/{sub(/^Name=/,""); print; exit}' "$f" 2>/dev/null || true)"
+            if [ "$base_lower" = "$q_lower" ] || [ "${name_val,,}" = "$q_lower" ]; then
+                exact="$f"
+                break 2
+            fi
+            if [[ "$base_lower" == *"$q_lower"* ]] || [[ "${name_val,,}" == *"$q_lower"* ]]; then
+                matches+=("$f")
+            fi
+        done < <(find "$dir" -maxdepth 2 -type f -name '*.desktop' -print0 2>/dev/null)
+    done
+
+    if [ -n "$exact" ]; then
+        printf '%s\n' "$exact"
+        return 0
+    fi
+    if [ "${#matches[@]}" -eq 1 ]; then
+        printf '%s\n' "${matches[0]}"
+        return 0
+    fi
+    if [ "${#matches[@]}" -gt 1 ]; then
+        echo "Error: multiple .desktop files match '${query}'. Specify one explicitly:" >&2
+        printf '  %s\n' "${matches[@]}" >&2
+        return 1
+    fi
+    echo "Error: no .desktop file found matching '${query}'." >&2
+    return 1
+}
+
+export_icon() {
+    local icon_val="$1" desktop_stem="$2" host_home="$3"
+    local host_icon_root="${HOST_PREFIX}${host_home}/.local/share/icons"
+
+    # Absolute path icon -> copy into private per-container dir and return host path
+    if [[ "$icon_val" = /* ]]; then
+        local src="" ext
+        if [ -f "$icon_val" ]; then
+            src="$icon_val"
+        else
+            for ext in .svg .png .xpm; do
+                if [ -f "${icon_val}${ext}" ]; then
+                    src="${icon_val}${ext}"
+                    break
+                fi
+            done
+        fi
+        if [ -n "$src" ]; then
+            local dest_dir="${host_icon_root}/lxc-export/${CONTAINER}"
+            local dest_name="${desktop_stem}-$(basename "$src")"
+            mkdir -p "$dest_dir"
+            cp -fL "$src" "${dest_dir}/${dest_name}"
+            printf '%s\n' "${host_home}/.local/share/icons/lxc-export/${CONTAINER}/${dest_name}"
+            return 0
+        fi
+        printf '%s\n' "$icon_val"
+        return 0
+    fi
+
+    # Theme icon name -> mirror matching hicolor/pixmap files to host ~/.local/share/icons/hicolor
+    local search_roots=(
+        "$HOME/.local/share/icons/hicolor"
+        "/usr/local/share/icons/hicolor"
+        "/usr/share/icons/hicolor"
+    )
+    local root f rel dest
+    for root in "${search_roots[@]}"; do
+        [ -d "$root" ] || continue
+        while IFS= read -r -d '' f; do
+            rel="${f#"$root"/}"
+            dest="${host_icon_root}/hicolor/${rel}"
+            if [ ! -e "$dest" ]; then
+                mkdir -p "$(dirname "$dest")"
+                cp -fL "$f" "$dest" 2>/dev/null || true
+            fi
+        done < <(find "$root" -type f \( -name "${icon_val}.svg" -o -name "${icon_val}.png" -o -name "${icon_val}.xpm" \) -print0 2>/dev/null)
+    done
+
+    local pm
+    for pm in "/usr/share/pixmaps/${icon_val}.svg" "/usr/share/pixmaps/${icon_val}.png" "/usr/share/pixmaps/${icon_val}.xpm" "/usr/share/pixmaps/${icon_val}"; do
+        if [ -f "$pm" ]; then
+            mkdir -p "${host_icon_root}/hicolor/256x256/apps"
+            [ -e "${host_icon_root}/hicolor/256x256/apps/$(basename "$pm")" ] || \
+                cp -fL "$pm" "${host_icon_root}/hicolor/256x256/apps/$(basename "$pm")" 2>/dev/null || true
+            break
+        fi
+    done
+
+    printf '%s\n' "$icon_val"
+}
+
+export_app() {
+    local query="$1" extra_flags="$2" no_label="$3" host_home="$4"
+    local src_desktop
+    src_desktop="$(find_desktop_file "$query")"
+
+    local base_name desktop_stem host_apps_dir dest_desktop
+    base_name="$(basename "$src_desktop")"
+    desktop_stem="${base_name%.desktop}"
+    host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications"
+    dest_desktop="${host_apps_dir}/${CONTAINER}-${base_name}"
+    mkdir -p "$host_apps_dir"
+
+    local tmp_out
+    tmp_out="$(mktemp)"
+    trap 'rm -f "$tmp_out"' RETURN
+
+    {
+        printf '# Exported by lxc-export from container: %s\n' "$CONTAINER"
+        printf '# Source: %s\n' "$src_desktop"
+    } > "$tmp_out"
+
+    local section="" line key val new_icon new_exec
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            \[*\])
+                section="$line"
+                printf '%s\n' "$line" >> "$tmp_out"
+                continue
+                ;;
+        esac
+
+        if [[ "$line" =~ ^([A-Za-z0-9@._-]+(\[[^]]+\])?)=(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            val="${BASH_REMATCH[3]}"
+            case "$key" in
+                TryExec|DBusActivatable|Path)
+                    continue
+                    ;;
+                Name)
+                    if [ "$section" = "[Desktop Entry]" ] && [ "$no_label" -eq 0 ] && [[ "$val" != *" (on ${CONTAINER})" ]]; then
+                        val="${val} (on ${CONTAINER})"
+                    fi
+                    printf '%s=%s\n' "$key" "$val" >> "$tmp_out"
+                    continue
+                    ;;
+                Icon)
+                    if [ -n "$val" ]; then
+                        new_icon="$(export_icon "$val" "$desktop_stem" "$host_home")"
+                        printf 'Icon=%s\n' "$new_icon" >> "$tmp_out"
+                    else
+                        printf '%s\n' "$line" >> "$tmp_out"
+                    fi
+                    continue
+                    ;;
+                Exec)
+                    if [ -n "$extra_flags" ]; then
+                        if [[ "$val" =~ ^(.*[[:space:]])(%[fFuUdDnNickvm].*)$ ]]; then
+                            new_exec="${LXC_RUN} ${CONTAINER} ${BASH_REMATCH[1]}${extra_flags} ${BASH_REMATCH[2]}"
+                        else
+                            new_exec="${LXC_RUN} ${CONTAINER} ${val} ${extra_flags}"
+                        fi
+                    else
+                        new_exec="${LXC_RUN} ${CONTAINER} ${val}"
+                    fi
+                    printf 'Exec=%s\n' "$new_exec" >> "$tmp_out"
+                    continue
+                    ;;
+            esac
+        fi
+        printf '%s\n' "$line" >> "$tmp_out"
+    done < "$src_desktop"
+
+    install -m644 "$tmp_out" "$dest_desktop"
+    refresh_host_desktop_db "$host_home"
+    echo "Exported app '${desktop_stem}' -> ${host_home}/.local/share/applications/${CONTAINER}-${base_name}"
+}
+
+delete_app() {
+    local query="$1" host_home="$2"
+    local host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications"
+    local host_icon_dir="${HOST_PREFIX}${host_home}/.local/share/icons/lxc-export/${CONTAINER}"
+    local q_stem="${query%.desktop}"
+    q_stem="${q_stem##*/}"
+    q_stem="${q_stem#"${CONTAINER}-"}"
+
+    local target="${host_apps_dir}/${CONTAINER}-${q_stem}.desktop"
+    if [ ! -f "$target" ]; then
+        local matches=() f
+        while IFS= read -r -d '' f; do
+            grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null || continue
+            if [[ "${f,,}" == *"${q_stem,,}"* ]]; then
+                matches+=("$f")
+            fi
+        done < <(find "$host_apps_dir" -maxdepth 1 -type f -name "${CONTAINER}-*.desktop" -print0 2>/dev/null)
+        if [ "${#matches[@]}" -eq 1 ]; then
+            target="${matches[0]}"
+            q_stem="$(basename "$target" .desktop)"
+            q_stem="${q_stem#"${CONTAINER}-"}"
+        elif [ "${#matches[@]}" -gt 1 ]; then
+            echo "Error: multiple exported apps match '${query}':" >&2
+            printf '  %s\n' "${matches[@]}" >&2
+            exit 1
+        else
+            echo "Error: no exported app found for '${query}' from container '${CONTAINER}'." >&2
+            exit 1
+        fi
+    fi
+
+    if ! grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$target" 2>/dev/null; then
+        echo "Error: refusing to remove '${target}' (not created by lxc-export for '${CONTAINER}')." >&2
+        exit 1
+    fi
+
+    rm -f "$target"
+    rm -f "${host_icon_dir}/${q_stem}-"* 2>/dev/null || true
+    rmdir "$host_icon_dir" 2>/dev/null || true
+    refresh_host_desktop_db "$host_home"
+    echo "Removed exported app '${q_stem}' from host."
+}
+
+export_bin() {
+    local query="$1" extra_flags="$2" export_dir="$3" force="$4" host_home="$5"
+    local bin_path
+    if [[ "$query" = */* ]]; then
+        [ -x "$query" ] || { echo "Error: '${query}' is not an executable file." >&2; exit 1; }
+        bin_path="$(readlink -f "$query")"
+    else
+        bin_path="$(command -v "$query" 2>/dev/null || true)"
+        [ -n "$bin_path" ] && [ -x "$bin_path" ] || { echo "Error: executable '${query}' not found in PATH." >&2; exit 1; }
+    fi
+
+    local bin_name host_dir_in_ct dest
+    bin_name="$(basename "$query")"
+    if [ -z "$export_dir" ]; then
+        export_dir="${host_home}/.local/bin"
+    elif [[ "$export_dir" != /* ]]; then
+        export_dir="${host_home}/${export_dir}"
+    fi
+    host_dir_in_ct="${HOST_PREFIX}${export_dir}"
+    mkdir -p "$host_dir_in_ct"
+    dest="${host_dir_in_ct}/${bin_name}"
+
+    if [ -e "$dest" ] && [ "$force" -eq 0 ]; then
+        if ! grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$dest" 2>/dev/null; then
+            echo "Error: '${export_dir}/${bin_name}' already exists on host and was not created by lxc-export (use --force to overwrite)." >&2
+            exit 1
+        fi
+    fi
+
+    {
+        printf '#!/bin/sh\n'
+        printf '# Exported by lxc-export from container: %s\n' "$CONTAINER"
+        if [ -n "$extra_flags" ]; then
+            printf 'exec %s %q %q %s "$@"\n' "$LXC_RUN" "$CONTAINER" "$bin_path" "$extra_flags"
+        else
+            printf 'exec %s %q %q "$@"\n' "$LXC_RUN" "$CONTAINER" "$bin_path"
+        fi
+    } > "$dest"
+    chmod 755 "$dest"
+    echo "Exported binary '${bin_name}' -> ${export_dir}/${bin_name}"
+}
+
+delete_bin() {
+    local query="$1" export_dir="$2" host_home="$3"
+    local bin_name
+    bin_name="$(basename "$query")"
+    if [ -z "$export_dir" ]; then
+        export_dir="${host_home}/.local/bin"
+    elif [[ "$export_dir" != /* ]]; then
+        export_dir="${host_home}/${export_dir}"
+    fi
+    local dest="${HOST_PREFIX}${export_dir}/${bin_name}"
+    if [ ! -f "$dest" ]; then
+        echo "Error: exported binary '${export_dir}/${bin_name}' not found." >&2
+        exit 1
+    fi
+    if ! grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$dest" 2>/dev/null; then
+        echo "Error: refusing to remove '${export_dir}/${bin_name}' (not created by lxc-export for '${CONTAINER}')." >&2
+        exit 1
+    fi
+    rm -f "$dest"
+    echo "Removed exported binary '${bin_name}' from ${export_dir}."
+}
+
+list_exported() {
+    local mode="$1" export_dir="$2" host_home="$3"
+    local host_apps_dir="${HOST_PREFIX}${host_home}/.local/share/applications"
+    local bin_dir="${export_dir:-${host_home}/.local/bin}"
+    [[ "$bin_dir" = /* ]] || bin_dir="${host_home}/${bin_dir}"
+    local host_bin_dir="${HOST_PREFIX}${bin_dir}"
+    local f name
+
+    if [ "$mode" = "all" ] || [ "$mode" = "apps" ]; then
+        echo "Exported apps (${CONTAINER}):"
+        local found=0
+        if [ -d "$host_apps_dir" ]; then
+            while IFS= read -r -d '' f; do
+                grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null || continue
+                name="$(basename "$f" .desktop)"
+                printf '  %s  (%s/.local/share/applications/%s)\n' "${name#"${CONTAINER}-"}" "$host_home" "$(basename "$f")"
+                found=1
+            done < <(find "$host_apps_dir" -maxdepth 1 -type f -name "${CONTAINER}-*.desktop" -print0 2>/dev/null | sort -z)
+        fi
+        [ "$found" -eq 1 ] || echo "  (none)"
+    fi
+
+    if [ "$mode" = "all" ] || [ "$mode" = "bins" ]; then
+        echo "Exported binaries (${CONTAINER}):"
+        local found=0
+        if [ -d "$host_bin_dir" ]; then
+            while IFS= read -r -d '' f; do
+                grep -qxF "# Exported by lxc-export from container: ${CONTAINER}" "$f" 2>/dev/null || continue
+                printf '  %s  (%s/%s)\n' "$(basename "$f")" "$bin_dir" "$(basename "$f")"
+                found=1
+            done < <(find "$host_bin_dir" -maxdepth 1 -type f -print0 2>/dev/null | sort -z)
+        fi
+        [ "$found" -eq 1 ] || echo "  (none)"
+    fi
+}
+
+APP=""
+BIN=""
+DELETE=0
+LIST_MODE=""
+EXTRA_FLAGS=""
+EXPORT_PATH=""
+NO_LABEL=0
+FORCE=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -a|--app)         APP="${2:?missing app name or .desktop path}"; shift ;;
+        -b|--bin)         BIN="${2:?missing binary name or path}"; shift ;;
+        -d|--delete)      DELETE=1 ;;
+        -l|--list)        LIST_MODE="all" ;;
+        --list-apps)      LIST_MODE="apps" ;;
+        --list-binaries)  LIST_MODE="bins" ;;
+        -e|--extra-flags) EXTRA_FLAGS="${2:?missing extra flags}"; shift ;;
+        -ep|--export-path) EXPORT_PATH="${2:?missing export path}"; shift ;;
+        --no-label)       NO_LABEL=1 ;;
+        --force)          FORCE=1 ;;
+        -h|--help)        usage; exit 0 ;;
+        *)                echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+    esac
+    shift
+done
+
+if [ -z "$APP" ] && [ -z "$BIN" ] && [ -z "$LIST_MODE" ]; then
+    usage >&2
+    exit 1
+fi
+
+HOST_HOME="$(resolve_host_home)"
+
+if [ -n "$LIST_MODE" ]; then
+    list_exported "$LIST_MODE" "$EXPORT_PATH" "$HOST_HOME"
+    exit 0
+fi
+
+if [ -n "$APP" ]; then
+    if [ "$DELETE" -eq 1 ]; then
+        delete_app "$APP" "$HOST_HOME"
+    else
+        export_app "$APP" "$EXTRA_FLAGS" "$NO_LABEL" "$HOST_HOME"
+    fi
+fi
+
+if [ -n "$BIN" ]; then
+    if [ "$DELETE" -eq 1 ]; then
+        delete_bin "$BIN" "$EXPORT_PATH" "$HOST_HOME"
+    else
+        export_bin "$BIN" "$EXTRA_FLAGS" "$EXPORT_PATH" "$FORCE" "$HOST_HOME"
+    fi
+fi
