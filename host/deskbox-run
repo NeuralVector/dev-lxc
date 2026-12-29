@@ -10,10 +10,14 @@ HELPER="/usr/local/libexec/deskbox-run-helper"
 
 if [ -x "$HELPER" ]; then
     if command -v pkexec >/dev/null 2>&1; then
-        exec pkexec "$HELPER" \
+        # Do not exec pkexec: launchers like Rofi double-fork and exit, leaving
+        # PPID=1 which causes pkexec to abort ("Refusing to render service to dead parents.")
+        rc=0
+        pkexec "$HELPER" \
             "$CONTAINER" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \
             "${XDG_SESSION_TYPE:-}" "${XDG_CURRENT_DESKTOP:-}" \
-            "$XAUTH" "${XDG_SESSION_ID:-}" "$@"
+            "$XAUTH" "${XDG_SESSION_ID:-}" "$@" || rc=$?
+        exit "$rc"
     elif command -v sudo >/dev/null 2>&1; then
         exec sudo "$HELPER" \
             "$CONTAINER" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \
