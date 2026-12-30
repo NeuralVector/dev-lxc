@@ -1101,6 +1101,100 @@ std::unique_ptr<Message> rewrite_message_portal_paths(const Message& msg,
     return out;
 }
 
+std::unique_ptr<Message> rewrite_header_string_field(const Message& msg,
+                                                     uint8_t target_code,
+                                                     const std::string& new_val) {
+    if (msg.raw.size() < 16 || msg.header_length > msg.raw.size()) return nullptr;
+    uint32_t fields_len = read_u32(msg.raw.data() + 12, msg.endianness);
+    size_t pos = 16;
+    size_t end = 16 + size_t(fields_len);
+    if (end > msg.raw.size()) return nullptr;
+
+    std::vector<uint8_t> fields;
+    fields.reserve(fields_len + new_val.size() + 16);
+    bool replaced = false;
+
+    while (pos < end) {
+        pos = align_up(pos, 8);
+        if (pos >= end) break;
+        size_t fstart = pos;
+        uint8_t code = msg.raw[pos++];
+        if (pos >= end) break;
+        uint8_t sig_len = msg.raw[pos++];
+        if (pos + sig_len >= end) break;
+        std::string fsig(reinterpret_cast<const char*>(msg.raw.data() + pos), sig_len);
+        pos += sig_len + 1;
+        if (fsig == "s" || fsig == "o") {
+            pos = align_up(pos, 4);
+            if (pos + 4 > end) break;
+            uint32_t slen = read_u32(msg.raw.data() + pos, msg.endianness);
+            pos += 4 + slen + 1;
+        } else if (fsig == "u") {
+            pos = align_up(pos, 4);
+            pos += 4;
+        } else if (fsig == "g") {
+            if (pos >= end) break;
+            uint8_t glen = msg.raw[pos++];
+            pos += size_t(glen) + 1;
+        } else {
+            return nullptr;
+        }
+        if (pos > end) return nullptr;
+
+        while ((16 + fields.size()) % 8 != 0) fields.push_back(0);
+        if (code == target_code && fsig == "s") {
+            fields.push_back(target_code);
+            fields.push_back(1);
+            fields.push_back('s');
+            fields.push_back(0);
+            while ((16 + fields.size()) % 4 != 0) fields.push_back(0);
+            uint8_t lenbuf[4];
+            write_u32(lenbuf, static_cast<uint32_t>(new_val.size()), msg.endianness);
+            fields.insert(fields.end(), lenbuf, lenbuf + 4);
+            fields.insert(fields.end(), new_val.begin(), new_val.end());
+            fields.push_back(0);
+            replaced = true;
+        } else {
+            fields.insert(fields.end(), msg.raw.begin() + fstart, msg.raw.begin() + pos);
+        }
+    }
+    if (!replaced) return nullptr;
+
+    size_t padded_hdr = align_up(16 + fields.size(), 8);
+    size_t body_len = msg.raw.size() - msg.header_length;
+    std::vector<uint8_t> raw(padded_hdr + body_len, 0);
+    std::memcpy(raw.data(), msg.raw.data(), 12);
+    write_u32(raw.data() + 12, static_cast<uint32_t>(fields.size()), msg.endianness);
+    std::memcpy(raw.data() + 16, fields.data(), fields.size());
+    if (body_len > 0) {
+        std::memcpy(raw.data() + padded_hdr, msg.raw.data() + msg.header_length, body_len);
+    }
+    auto out = parse_header(std::move(raw));
+    if (!out) return nullptr;
+    if (!msg.fds.empty()) {
+        out->fds = dup_fds(msg.fds);
+        if (out->fds.empty()) return nullptr;
+    }
+    return out;
+}
+
+std::unique_ptr<Message> rewrite_single_string_body(const Message& msg, const std::string& new_str) {
+    if (msg.signature != "s" || msg.header_length > msg.raw.size()) return nullptr;
+    size_t body_len = 4 + new_str.size() + 1;
+    std::vector<uint8_t> raw(msg.header_length + body_len, 0);
+    std::memcpy(raw.data(), msg.raw.data(), msg.header_length);
+    write_u32(raw.data() + 4, static_cast<uint32_t>(body_len), msg.endianness);
+    write_u32(raw.data() + msg.header_length, static_cast<uint32_t>(new_str.size()), msg.endianness);
+    std::memcpy(raw.data() + msg.header_length + 4, new_str.data(), new_str.size());
+    auto out = parse_header(std::move(raw));
+    if (!out) return nullptr;
+    if (!msg.fds.empty()) {
+        out->fds = dup_fds(msg.fds);
+        if (out->fds.empty()) return nullptr;
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Router & Per-Client Session (matches lxg container/dbus/router.go)
 // ---------------------------------------------------------------------------
@@ -1188,6 +1282,7 @@ private:
     struct HostPending {
         HostPendingKind kind;
         std::string     member;
+        std::string     arg;
     };
 
     struct MergeState {
@@ -1229,9 +1324,10 @@ private:
         return write_message(client_fd_, msg);
     }
 
-    void note_host_pending(uint32_t serial, HostPendingKind kind, const std::string& member) {
+    void note_host_pending(uint32_t serial, HostPendingKind kind, const std::string& member,
+                           const std::string& arg = {}) {
         std::lock_guard<std::mutex> lk(mu_);
-        host_pending_[serial] = HostPending{kind, member};
+        host_pending_[serial] = HostPending{kind, member, arg};
     }
 
     void erase_host_pending(uint32_t serial) {
@@ -1262,9 +1358,9 @@ private:
         return write_message(host_fd_, copy);
     }
 
-    bool send_to_host(const Message& msg, HostPendingKind kind) {
+    bool send_to_host(const Message& msg, HostPendingKind kind, const std::string& arg = {}) {
         if (msg.type == kTypeMethodCall) {
-            note_host_pending(msg.serial, kind, msg.member);
+            note_host_pending(msg.serial, kind, msg.member, arg);
         }
         bool ok = write_message(host_fd_, msg);
         if (!ok && msg.type == kTypeMethodCall) {
@@ -1273,8 +1369,15 @@ private:
         return ok;
     }
 
-    bool is_container_portal_call(const Message& msg) {
-        if (msg.destination != "org.freedesktop.portal.Desktop") return false;
+    bool is_container_portal_call(const Message& msg, bool& dest_is_host_owner) {
+        dest_is_host_owner = false;
+        if (msg.destination != "org.freedesktop.portal.Desktop") {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (host_portal_owner_.empty() || msg.destination != host_portal_owner_) {
+                return false;
+            }
+            dest_is_host_owner = true;
+        }
         if (msg.interface == "org.freedesktop.portal.FileChooser") return true;
         if (msg.interface == "org.freedesktop.DBus.Properties" &&
             extract_first_string_arg(msg) == "org.freedesktop.portal.FileChooser") {
@@ -1296,10 +1399,15 @@ private:
             return handle_dbus_management(msg);
         }
 
-        if (is_container_portal_call(msg)) {
-            if (msg.type == kTypeMethodCall && msg.interface == "org.freedesktop.portal.FileChooser") {
+        bool dest_is_host_owner = false;
+        if (is_container_portal_call(msg, dest_is_host_owner)) {
+            if (msg.type == kTypeMethodCall) {
                 std::lock_guard<std::mutex> lk(mu_);
                 container_portal_pending_.insert(msg.serial);
+            }
+            if (dest_is_host_owner) {
+                auto rewritten = rewrite_header_string_field(msg, kHeaderDestination, "org.freedesktop.portal.Desktop");
+                if (rewritten) return write_message(container_fd_, *rewritten);
             }
             return write_message(container_fd_, msg);
         }
@@ -1361,6 +1469,26 @@ private:
                 auto translated = translate_for_host(msg);
                 if (!write_host_copy(translated ? *translated : msg)) erase_host_pending(msg.serial);
             }
+            // If a client matches org.freedesktop.portal.Request using the host portal's
+            // cached unique name (sender=':1.x'), rewrite sender to the well-known name
+            // for the container bus so container FileChooser Request::Response signals match.
+            std::string hpo;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                hpo = host_portal_owner_;
+            }
+            if (!hpo.empty() &&
+                (rule.find("org.freedesktop.portal.Request") != std::string::npos ||
+                 rule.find("/org/freedesktop/portal/desktop/request/") != std::string::npos)) {
+                std::string needle = "sender='" + hpo + "'";
+                size_t p = rule.find(needle);
+                if (p != std::string::npos) {
+                    std::string crule = rule;
+                    crule.replace(p, needle.size(), "sender='org.freedesktop.portal.Desktop'");
+                    auto rewritten = rewrite_single_string_body(msg, crule);
+                    if (rewritten) return write_message(container_fd_, *rewritten);
+                }
+            }
             return write_message(container_fd_, msg);
         }
 
@@ -1378,7 +1506,7 @@ private:
             m == "GetConnectionSELinuxSecurityContext") {
             std::string name = extract_first_string_arg(msg);
             if (route_destination(name) == Target::Host && host_fd_ >= 0) {
-                return send_to_host(msg, HostPendingKind::Forward);
+                return send_to_host(msg, HostPendingKind::Forward, name);
             }
             return write_message(container_fd_, msg);
         }
@@ -1405,11 +1533,19 @@ private:
             if (take_merge(from, msg)) return true;
 
             if (from == Target::Container) {
+                bool was_portal_reply = false;
+                std::string hpo;
                 if (msg->type == kTypeMethodReturn || msg->type == kTypeError) {
                     std::unique_lock<std::mutex> lk(mu_);
-                    if (container_portal_pending_.erase(msg->reply_serial) > 0 && msg->type == kTypeMethodReturn) {
-                        std::string req_path = extract_first_string_arg(*msg);
-                        if (!req_path.empty()) container_portal_requests_.insert(std::move(req_path));
+                    if (container_portal_pending_.erase(msg->reply_serial) > 0) {
+                        was_portal_reply = true;
+                        hpo = host_portal_owner_;
+                        if (msg->type == kTypeMethodReturn) {
+                            std::string req_path = extract_first_string_arg(*msg);
+                            if (!req_path.empty() && req_path[0] == '/') {
+                                container_portal_requests_.insert(std::move(req_path));
+                            }
+                        }
                     }
                     if (msg->type == kTypeMethodReturn &&
                         container_hello_serial_ != 0 && msg->reply_serial == container_hello_serial_) {
@@ -1421,6 +1557,10 @@ private:
                             return host_hello_done_ || closed_.load();
                         });
                     }
+                }
+                if (was_portal_reply && !hpo.empty()) {
+                    auto rewritten = rewrite_header_string_field(*msg, kHeaderSender, hpo);
+                    if (rewritten) return send_to_client(*rewritten);
                 }
                 return send_to_client(*msg);
             }
@@ -1457,7 +1597,12 @@ private:
             }
 
             if (pending.member == "GetNameOwner" && msg->type == kTypeMethodReturn) {
-                remember_host_unique(extract_first_string_arg(*msg));
+                std::string owner = extract_first_string_arg(*msg);
+                remember_host_unique(owner);
+                if (pending.arg == "org.freedesktop.portal.Desktop" && !owner.empty() && owner[0] == ':') {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    host_portal_owner_ = owner;
+                }
             }
             auto translated = translate_for_client(*msg);
             return send_to_client(translated ? *translated : *msg);
@@ -1474,6 +1619,28 @@ private:
             if (!should_forward_host_signal(*msg)) return true;
             auto translated = translate_for_client(*msg);
             return send_to_client(translated ? *translated : *msg);
+        }
+
+        // Container signals: spoof sender of container FileChooser Request::Response
+        // to match host org.freedesktop.portal.Desktop owner so clients (e.g. Chromium/Electron
+        // dbus::ObjectProxy) don't drop the Response signal due to sender mismatch.
+        if (msg->type == kTypeSignal && msg->interface == "org.freedesktop.portal.Request") {
+            std::string hpo;
+            bool is_tracked = false;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                hpo = host_portal_owner_;
+                if (container_portal_requests_.count(msg->path) > 0) {
+                    is_tracked = true;
+                    if (msg->member == "Response") container_portal_requests_.erase(msg->path);
+                } else if (msg->path.rfind("/org/freedesktop/portal/desktop/request/", 0) == 0) {
+                    is_tracked = true;
+                }
+            }
+            if (is_tracked && !hpo.empty()) {
+                auto rewritten = rewrite_header_string_field(*msg, kHeaderSender, hpo);
+                if (rewritten) return send_to_client(*rewritten);
+            }
         }
 
         return send_to_client(*msg);
@@ -1517,7 +1684,13 @@ private:
             }
             if (msg.member == "NameOwnerChanged") {
                 auto strs = extract_body_strings(msg);
-                if (strs.size() >= 3) remember_host_unique(strs[2]);
+                if (strs.size() >= 3) {
+                    remember_host_unique(strs[2]);
+                    if (strs[0] == "org.freedesktop.portal.Desktop" && !strs[2].empty() && strs[2][0] == ':') {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        host_portal_owner_ = strs[2];
+                    }
+                }
             }
             return true;
         }
@@ -1539,6 +1712,7 @@ private:
     bool        host_hello_done_        = false;
     std::string container_portal_token_;
     std::string host_portal_token_;
+    std::string host_portal_owner_;
 
     std::unordered_map<uint32_t, HostPending>                 host_pending_;
     std::unordered_map<uint32_t, std::unique_ptr<MergeState>> merges_;
