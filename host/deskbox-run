@@ -8,6 +8,16 @@ shift
 XAUTH="${XAUTHORITY:+/run/host${XAUTHORITY}}"
 HELPER="/usr/local/libexec/deskbox-run-helper"
 
+# Ensure host D-Bus proxy services are running even on WMs that don't start graphical-session.target
+if [ "$(id -u)" -ge 1000 ] && command -v systemctl >/dev/null 2>&1; then
+    for _svc in deskbox-dbus-proxy.service deskbox-sys-dbus-proxy.service; do
+        if ! systemctl --user is-active --quiet "$_svc" 2>/dev/null; then
+            systemctl --user start "$_svc" >/dev/null 2>&1 || true
+        fi
+    done
+    unset _svc
+fi
+
 if [ -x "$HELPER" ]; then
     if command -v pkexec >/dev/null 2>&1; then
         # Do not exec pkexec: launchers like Rofi double-fork and exit, leaving

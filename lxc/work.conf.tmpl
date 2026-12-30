@@ -33,7 +33,7 @@ lxc.mount.entry = tmpfs run tmpfs rw,nosuid,nodev,mode=0755 0 0
 lxc.mount.entry = / run/host none rbind,rslave,create=dir 0 0
 lxc.mount.entry = /tmp tmp none rbind,rslave,create=dir 0 0
 lxc.mount.entry = __HOST_MNT__ __HOST_MNT_REL__ none rbind,rslave,create=dir 0 0
-lxc.mount.entry = /usr/lib/modules usr/lib/modules none bind,ro,create=dir 0 0
+lxc.mount.entry = __HOST_MODULES__ __GUEST_MODULES_REL__ none bind,ro,create=dir 0 0
 lxc.mount.entry = /etc/localtime etc/localtime none bind,ro,create=file 0 0
 lxc.mount.entry = /etc/hosts etc/hosts none bind,ro,create=file 0 0
 lxc.mount.entry = /etc/resolv.conf etc/resolv.conf none bind,ro,create=file 0 0

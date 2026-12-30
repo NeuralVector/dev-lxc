@@ -4,6 +4,7 @@
 # auto-imports the host user's account on first entry if that UID does not yet
 # exist in the container, and attaches via deskbox-enter.
 set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 [ "$(id -u)" -eq 0 ] || { echo "Error: deskbox-run-helper must run as root." >&2; exit 1; }
 
@@ -27,15 +28,15 @@ if ! [[ "$CONTAINER" =~ ^[A-Za-z0-9._-]+$ ]] || [ ! -f "/var/lib/lxc/${CONTAINER
     exit 1
 fi
 
-if ! /usr/bin/lxc-info -n "$CONTAINER" -s | grep -q "RUNNING"; then
-    /usr/bin/lxc-start -n "$CONTAINER"
+if ! lxc-info -n "$CONTAINER" -s | grep -q "RUNNING"; then
+    lxc-start -n "$CONTAINER"
     for _ in $(seq 1 50); do
-        /usr/bin/lxc-attach -n "$CONTAINER" -- test -S /run/dbus/system_bus_socket 2>/dev/null && break
+        lxc-attach -n "$CONTAINER" -- test -S /run/dbus/system_bus_socket 2>/dev/null && break
         sleep 0.1
     done
 fi
 
-cuser="$(/usr/bin/lxc-attach -n "$CONTAINER" -- getent passwd "$HOST_UID" | cut -d: -f1 || true)"
+cuser="$(lxc-attach -n "$CONTAINER" -- getent passwd "$HOST_UID" | cut -d: -f1 || true)"
 
 if [ -z "$cuser" ]; then
     host_entry="$(getent passwd "$HOST_UID" || true)"
@@ -52,7 +53,7 @@ if [ -z "$cuser" ]; then
     fi
 
     echo "Provisioning container account '${host_user}' (UID ${HOST_UID}) in '${CONTAINER}'..." >&2
-    /usr/bin/lxc-attach -n "$CONTAINER" -- bash -euo pipefail -c '
+    lxc-attach -n "$CONTAINER" -- bash -euo pipefail -c '
         cuser="$1" cuid="$2" cgid="$3" cgecos="$4" cshell="$5" is_admin="$6"
         [ -x "$cshell" ] || cshell="/bin/bash"
         getent group "$cgid" >/dev/null || groupadd -g "$cgid" "$cuser"
@@ -74,17 +75,17 @@ if [ -z "$cuser" ]; then
     ' _ "$host_user" "$HOST_UID" "$host_gid" "$host_gecos" "$host_shell" "$is_admin"
 
     if [ -n "$host_hash" ]; then
-        printf '%s:%s\n' "$host_user" "$host_hash" | /usr/bin/lxc-attach -n "$CONTAINER" -- chpasswd -e
+        printf '%s:%s\n' "$host_user" "$host_hash" | lxc-attach -n "$CONTAINER" -- chpasswd -e
     fi
 
     cuser="$host_user"
 fi
 
 # Ensure user manager and session D-Bus router are up for this UID
-if ! /usr/bin/lxc-attach -n "$CONTAINER" -- test -S "/run/user/${HOST_UID}/deskbox-router" 2>/dev/null; then
-    /usr/bin/lxc-attach -n "$CONTAINER" -- systemctl start "user@${HOST_UID}.service" >/dev/null 2>&1 || true
+if ! lxc-attach -n "$CONTAINER" -- test -S "/run/user/${HOST_UID}/deskbox-router" 2>/dev/null; then
+    lxc-attach -n "$CONTAINER" -- systemctl start "user@${HOST_UID}.service" >/dev/null 2>&1 || true
     for _ in $(seq 1 50); do
-        /usr/bin/lxc-attach -n "$CONTAINER" -- test -S "/run/user/${HOST_UID}/deskbox-router" 2>/dev/null && break
+        lxc-attach -n "$CONTAINER" -- test -S "/run/user/${HOST_UID}/deskbox-router" 2>/dev/null && break
         sleep 0.1
     done
 fi
@@ -102,6 +103,6 @@ env_args=(
 [ -n "$XAUTH" ]         && env_args+=("XAUTHORITY=$XAUTH")
 [ -n "$HSID" ]          && env_args+=("HOST_SESSION_ID=$HSID")
 
-exec /usr/bin/lxc-attach --clear-env -n "$CONTAINER" -- \
+exec lxc-attach --clear-env -n "$CONTAINER" -- \
     env "${env_args[@]}" \
     /usr/local/libexec/deskbox-enter "$cuser" "$@"

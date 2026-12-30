@@ -23,8 +23,24 @@ elif [ -S "${LOCAL_RUN}/bus" ]; then
     export DBUS_SESSION_BUS_ADDRESS="unix:path=${LOCAL_RUN}/bus"
 fi
 
-if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && [ -x /usr/libexec/lxqt-policykit-agent ]; then
-    exec /usr/libexec/lxqt-policykit-agent
+if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+    POLKIT_AGENT="$(command -v lxqt-policykit-agent 2>/dev/null || true)"
+    if [ -z "$POLKIT_AGENT" ]; then
+        for cand in \
+            /usr/libexec/lxqt-policykit-agent \
+            /usr/bin/lxqt-policykit-agent \
+            /usr/lib/lxqt-policykit-agent \
+            /usr/libexec/polkit-gnome-authentication-agent-1 \
+            /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1; do
+            if [ -x "$cand" ]; then
+                POLKIT_AGENT="$cand"
+                break
+            fi
+        done
+    fi
+    if [ -n "$POLKIT_AGENT" ]; then
+        exec "$POLKIT_AGENT"
+    fi
 fi
 
 if [ -n "${HOST_SESSION_ID:-}" ] && [ -f "/run/host/run/systemd/sessions/${HOST_SESSION_ID}" ]; then
