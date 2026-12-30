@@ -63,6 +63,8 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
               /etc/systemd/system/deskbox-shutdown.service \
               /etc/systemd/user/deskbox-dbus-proxy.service \
               /etc/systemd/user/deskbox-sys-dbus-proxy.service \
+              /etc/systemd/user/default.target.wants/deskbox-dbus-proxy.service \
+              /etc/systemd/user/default.target.wants/deskbox-sys-dbus-proxy.service \
               /etc/systemd/user/graphical-session.target.wants/deskbox-dbus-proxy.service \
               /etc/systemd/user/graphical-session.target.wants/deskbox-sys-dbus-proxy.service
         systemctl daemon-reload >/dev/null 2>&1 || true
@@ -92,13 +94,16 @@ if [ -z "$REMAINING" ]; then
           "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deskbox-sys-bus"
 
     if [ "$KEEP_IMAGE" -eq 1 ]; then
-        echo "    Keeping local Podman deskbox images."
-    elif command -v podman >/dev/null 2>&1; then
-        mapfile -t imgs < <(podman images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=localhost/deskbox' 2>/dev/null || true)
-        if [ "${#imgs[@]}" -gt 0 ]; then
-            podman rmi -f "${imgs[@]}" >/dev/null
-            echo "    Removed local Podman images: ${imgs[*]}"
-        fi
+        echo "    Keeping local deskbox images."
+    else
+        for engine in podman docker; do
+            command -v "$engine" >/dev/null 2>&1 || continue
+            mapfile -t imgs < <("$engine" images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=localhost/deskbox' 2>/dev/null || true)
+            if [ "${#imgs[@]}" -gt 0 ]; then
+                "$engine" rmi -f "${imgs[@]}" >/dev/null
+                echo "    Removed local $engine images: ${imgs[*]}"
+            fi
+        done
     fi
 else
     echo "2/2 Other containers remain; keeping host D-Bus proxy services and local images."

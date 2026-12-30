@@ -1,0 +1,60 @@
+ARG RELEASE=trixie
+FROM docker.io/library/debian:${RELEASE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        g++ \
+        systemd \
+        systemd-sysv \
+        dbus-broker \
+        polkitd \
+        lxqt-policykit \
+        flatpak-xdg-utils \
+        bash-completion \
+        x11-xserver-utils \
+        xauth \
+        xdg-utils \
+        xdg-user-dirs \
+        wl-clipboard \
+        fuse3 \
+        pulseaudio-utils \
+        pinentry-gnome3 \
+        libwayland-client0 \
+        libwayland-cursor0 \
+        libwayland-egl1 \
+        qtwayland5 \
+        qt6-wayland \
+        mesa-vulkan-drivers \
+        mesa-va-drivers \
+        dconf-gsettings-backend \
+        gsettings-desktop-schemas \
+        gvfs \
+        gvfs-backends \
+        at-spi2-core \
+        glib-networking \
+        shared-mime-info \
+        desktop-file-utils \
+        dbus-x11 \
+        python3-gi \
+        libsecret-1-0 \
+        libnotify-bin \
+        libcanberra-gtk3-module \
+        adwaita-icon-theme \
+        hicolor-icon-theme \
+        sound-theme-freedesktop \
+        xdg-desktop-portal \
+        xdg-desktop-portal-gtk \
+        sudo \
+        kmod \
+        locales \
+        ca-certificates \
+        curl \
+    && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
+    && locale-gen \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY dbus-router/dbus-router.cpp display-proxy/display-proxy.cpp /tmp/deskbox-src/
+RUN g++ -std=c++17 -O2 -Wall -Wextra -pthread /tmp/deskbox-src/dbus-router.cpp -o /usr/local/bin/deskbox-dbus-router \
+    && g++ -std=c++17 -O2 -Wall -Wextra -pthread /tmp/deskbox-src/display-proxy.cpp -o /usr/local/bin/deskbox-display-proxy \
+    && rm -rf /tmp/deskbox-src

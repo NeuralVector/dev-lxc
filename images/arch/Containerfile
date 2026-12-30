@@ -1,0 +1,51 @@
+ARG RELEASE=latest
+FROM docker.io/library/archlinux:${RELEASE}
+
+RUN pacman -Syu --noconfirm --needed \
+        gcc \
+        systemd \
+        dbus-broker-units \
+        polkit \
+        lxqt-policykit \
+        flatpak-xdg-utils \
+        bash-completion \
+        xorg-xhost \
+        xorg-xauth \
+        xdg-utils \
+        xdg-user-dirs \
+        wl-clipboard \
+        fuse3 \
+        libpulse \
+        pinentry \
+        wayland \
+        qt5-wayland \
+        qt6-wayland \
+        vulkan-icd-loader \
+        dconf \
+        gsettings-desktop-schemas \
+        gvfs \
+        gvfs-smb \
+        at-spi2-core \
+        glib-networking \
+        shared-mime-info \
+        desktop-file-utils \
+        python-gobject \
+        libsecret \
+        libnotify \
+        libcanberra \
+        adwaita-icon-theme \
+        hicolor-icon-theme \
+        sound-theme-freedesktop \
+        xdg-desktop-portal \
+        xdg-desktop-portal-gtk \
+        sudo \
+        kmod \
+        which \
+    && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
+    && locale-gen \
+    && pacman -Scc --noconfirm
+
+COPY dbus-router/dbus-router.cpp display-proxy/display-proxy.cpp /tmp/deskbox-src/
+RUN g++ -std=c++17 -O2 -Wall -Wextra -pthread /tmp/deskbox-src/dbus-router.cpp -o /usr/local/bin/deskbox-dbus-router \
+    && g++ -std=c++17 -O2 -Wall -Wextra -pthread /tmp/deskbox-src/display-proxy.cpp -o /usr/local/bin/deskbox-display-proxy \
+    && rm -rf /tmp/deskbox-src

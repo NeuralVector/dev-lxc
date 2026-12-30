@@ -8,6 +8,7 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         --skip-unavailable \
         --exclude='NetworkManager*,firewalld*,kernel*,dracut*,grub2*,shim*,linux-firmware*,microcode_ctl,plymouth*,selinux-policy*,systemd-resolved*' \
         @core @standard @base-graphical @fonts @multimedia @printing \
+        gcc-c++ \
         systemd \
         dbus-broker \
         polkit \
@@ -49,3 +50,8 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         hicolor-icon-theme \
         sound-theme-freedesktop \
     && dnf clean all
+
+COPY dbus-router/dbus-router.cpp display-proxy/display-proxy.cpp /tmp/deskbox-src/
+RUN g++ -std=c++17 -O2 -Wall -Wextra -pthread /tmp/deskbox-src/dbus-router.cpp -o /usr/local/bin/deskbox-dbus-router \
+    && g++ -std=c++17 -O2 -Wall -Wextra -pthread /tmp/deskbox-src/display-proxy.cpp -o /usr/local/bin/deskbox-display-proxy \
+    && rm -rf /tmp/deskbox-src
