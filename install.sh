@@ -110,7 +110,7 @@ REQUIRED_FILES=(
     "host/deskbox-run-helper"
     "host/polkit/50-deskbox-run.rules"
     "container/tmpfiles.d/host-links.conf"
-    "container/environment.d/10-user-path.conf"
+    "container/user-environment-generators/10-deskbox-path"
     "container/profile.d/99-deskbox-session.sh"
     "container/bin/host-exec"
     "container/bin/deskbox-export"
@@ -297,8 +297,8 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
     # Install container config and systemd user units
     install -Dm644 "$SCRIPT_DIR/container/tmpfiles.d/host-links.conf" \
         "$ROOTFS/etc/tmpfiles.d/host-links.conf"
-    install -Dm644 "$SCRIPT_DIR/container/environment.d/10-user-path.conf" \
-        "$ROOTFS/etc/environment.d/10-user-path.conf"
+    install -Dm755 "$SCRIPT_DIR/container/user-environment-generators/10-deskbox-path" \
+        "$ROOTFS/etc/systemd/user-environment-generators/10-deskbox-path"
     install -Dm755 "$SCRIPT_DIR/container/profile.d/99-deskbox-session.sh" \
         "$ROOTFS/etc/profile.d/99-deskbox-session.sh"
     install -Dm755 "$SCRIPT_DIR/container/bin/host-exec" \

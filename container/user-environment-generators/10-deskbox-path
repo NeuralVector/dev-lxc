@@ -1,0 +1,12 @@
+#!/bin/sh
+[ -n "${HOME:-}" ] || exit 0
+p="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin}"
+case ":$p:" in
+    *":${HOME}/bin:"*) ;;
+    *) p="${HOME}/bin:${p}" ;;
+esac
+case ":$p:" in
+    *":${HOME}/.local/bin:"*) ;;
+    *) p="${HOME}/.local/bin:${p}" ;;
+esac
+printf 'PATH=%s\n' "$p"
