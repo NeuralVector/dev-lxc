@@ -6,7 +6,7 @@ RUN sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf \
         --setopt=max_parallel_downloads=10 \
         --skip-broken \
         --skip-unavailable \
-        --exclude='NetworkManager*,firewalld*,kernel*,dracut*,grub2*,shim*,linux-firmware*,microcode_ctl,plymouth*,selinux-policy*,systemd-resolved*' \
+        --exclude='NetworkManager*,firewalld*,kernel,kernel-core,kernel-modules*,kernel-uki*,dracut*,grub2*,shim*,linux-firmware*,microcode_ctl,plymouth*,selinux-policy*,systemd-resolved*' \
         @core @standard @base-graphical @fonts @multimedia @printing \
         gcc-c++ \
         systemd \
