@@ -8,7 +8,7 @@ ExecStartPre=/usr/bin/rm -f %t/deskbox-sys-router
 ExecStart=/usr/local/bin/deskbox-dbus-router \
     --listen %t/deskbox-sys-router \
     --container /run/dbus/system_bus_socket \
-    --host /host/run/user/%U/deskbox-sys-bus \
+    --host /run/host/run/user/%U/deskbox-sys-bus \
     --talk org.freedesktop.NetworkManager.* \
     --talk org.fedoraproject.FirewallD1.* \
     --talk org.bluez.* \

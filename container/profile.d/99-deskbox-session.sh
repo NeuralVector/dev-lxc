@@ -1,5 +1,5 @@
 if [ "$(id -u)" -ge 1000 ]; then
-    HOST_RUN="/host/run/user/$(id -u)"
+    HOST_RUN="/run/host/run/user/$(id -u)"
     LOCAL_RUN="/run/user/$(id -u)"
 
     mkdir -p "$LOCAL_RUN/pulse"
@@ -36,8 +36,8 @@ if [ "$(id -u)" -ge 1000 ]; then
     if [ -S "$LOCAL_RUN/deskbox-sys-router" ]; then
         export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$LOCAL_RUN/deskbox-sys-router"
     fi
-    if [ -S "/host/run/dbus/system_bus_socket" ]; then
-        alias host-dbus='DBUS_SYSTEM_BUS_ADDRESS=unix:path=/host/run/dbus/system_bus_socket'
+    if [ -S "/run/host/run/dbus/system_bus_socket" ]; then
+        alias host-dbus='DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/host/run/dbus/system_bus_socket'
     fi
 
     # Push session env into container systemd --user and trigger XDG autostart on graphical sessions

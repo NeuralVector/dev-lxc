@@ -5,7 +5,7 @@
 set -eu
 
 UID_NUM="$(id -u)"
-HOST_RUN="/host/run/user/${UID_NUM}"
+HOST_RUN="/run/host/run/user/${UID_NUM}"
 LOCAL_RUN="/run/user/${UID_NUM}"
 
 mkdir -p "$LOCAL_RUN"
@@ -27,8 +27,8 @@ if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && [ -x /usr/libexec/lxqt-policykit
     exec /usr/libexec/lxqt-policykit-agent
 fi
 
-if [ -n "${HOST_SESSION_ID:-}" ] && [ -f "/host/run/systemd/sessions/${HOST_SESSION_ID}" ]; then
-    while [ -f "/host/run/systemd/sessions/${HOST_SESSION_ID}" ]; do
+if [ -n "${HOST_SESSION_ID:-}" ] && [ -f "/run/host/run/systemd/sessions/${HOST_SESSION_ID}" ]; then
+    while [ -f "/run/host/run/systemd/sessions/${HOST_SESSION_ID}" ]; do
         sleep 5
     done
 fi

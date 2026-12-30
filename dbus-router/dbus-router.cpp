@@ -8,9 +8,9 @@
 // Build:
 //   g++ -std=c++17 -O2 -Wall -Wextra -pthread dbus-router.cpp -o dbus-router
 //
-// Run (defaults match raw LXC layout with host / mounted at /host):
+// Run (defaults match raw LXC layout with host / mounted at /run/host):
 //   ./dbus-router
-//   ./deskbox-dbus-router --listen /run/user/1000/deskbox-router --container /run/user/1000/bus --host /host/run/user/1000/deskbox-bus
+//   ./deskbox-dbus-router --listen /run/user/1000/deskbox-router --container /run/user/1000/bus --host /run/host/run/user/1000/deskbox-bus
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -1731,7 +1731,7 @@ void print_usage(const char* argv0) {
         << "Options:\n"
         << "  --listen <path>     Router Unix socket (default: /run/user/<UID>/deskbox-router)\n"
         << "  --container <path>  Container session bus (default: /run/user/<UID>/bus)\n"
-        << "  --host <path>       Host xdg-dbus-proxy socket (default: /host/run/user/<UID>/deskbox-bus)\n"
+        << "  --host <path>       Host xdg-dbus-proxy socket (default: /run/host/run/user/<UID>/deskbox-bus)\n"
         << "  --talk <pattern>    Add extra host talk rule (supports .* suffix; repeatable)\n"
         << "  --own <pattern>     Add extra host own rule (supports .* suffix; repeatable)\n"
         << "  --verbose           Log upstream connection errors to stderr\n"
@@ -1746,7 +1746,7 @@ int main(int argc, char* argv[]) {
     Config cfg;
     cfg.listen_socket    = "/run/user/" + uid + "/deskbox-router";
     cfg.container_socket = "/run/user/" + uid + "/bus";
-    cfg.host_socket      = "/host/run/user/" + uid + "/deskbox-bus";
+    cfg.host_socket      = "/run/host/run/user/" + uid + "/deskbox-bus";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];

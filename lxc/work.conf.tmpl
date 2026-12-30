@@ -26,8 +26,9 @@ lxc.mount.entry = /sys/kernel/tracing sys/kernel/tracing none bind,rw,optional 0
 lxc.mount.entry = /sys/kernel/security sys/kernel/security none bind,rw,optional 0 0
 lxc.mount.entry = /sys/fs/bpf sys/fs/bpf none bind,rw,optional 0 0
 
-# Host filesystem, /tmp, mounts, and network/time files
-lxc.mount.entry = / host none rbind,rslave,create=dir 0 0
+# Pre-mount /run tmpfs so container systemd preserves /run/host directly (no /host at /)
+lxc.mount.entry = tmpfs run tmpfs rw,nosuid,nodev,mode=0755 0 0
+lxc.mount.entry = / run/host none rbind,rslave,create=dir 0 0
 lxc.mount.entry = /tmp tmp none rbind,rslave,create=dir 0 0
 lxc.mount.entry = __HOST_MNT__ __HOST_MNT_REL__ none rbind,rslave,create=dir 0 0
 lxc.mount.entry = /etc/localtime etc/localtime none bind,ro,create=file 0 0

@@ -33,7 +33,7 @@ NEED_ANCHOR=0
 if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     [ -n "$HOST_SID" ] || HOST_SID="graphical"
     NEED_ANCHOR=1
-elif [ -n "$HOST_SID" ] && [ -f "/host/run/systemd/sessions/${HOST_SID}" ]; then
+elif [ -n "$HOST_SID" ] && [ -f "/run/host/run/systemd/sessions/${HOST_SID}" ]; then
     NEED_ANCHOR=1
 fi
 

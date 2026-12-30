@@ -3,7 +3,7 @@
 set -euo pipefail
 
 CONTAINER="$(cat /etc/hostname 2>/dev/null || hostname)"
-HOST_PREFIX="/host"
+HOST_PREFIX="/run/host"
 DESKBOX_RUN="/usr/local/bin/deskbox-run"
 MARKER="# Exported by deskbox-export from container: ${CONTAINER}"
 
