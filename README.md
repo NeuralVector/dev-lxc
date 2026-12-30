@@ -18,6 +18,7 @@ Rootful, systemd-backed Fedora workstation container built on raw LXC for Fedora
 │   ├── deskbox-sys-dbus-proxy.service              # Filtered host system bus proxy (%t/deskbox-sys-bus)
 │   ├── deskbox-shutdown.service                    # Gracefully stops running LXC containers on host shutdown
 │   ├── deskbox-run                                 # Host launcher (starts container, waits, attaches)
+│   ├── deskbox-stop                                # Gracefully stop (or -k force-stop) a container
 │   ├── deskbox-clone                               # CoW snapshot/clone any container (Btrfs snapshot / reflink)
 │   ├── deskbox-rm                                  # Remove a single container and all of its host exports
 │   ├── deskbox-run-helper                          # Scoped root helper for passwordless multi-user entry
@@ -72,6 +73,7 @@ Run as your normal user (never `sudo ./install.sh`):
 ```bash
 deskbox-run dev               # interactive login shell (starts dev if stopped)
 deskbox-run dev <command...>  # run a single command inside dev
+deskbox-stop dev              # gracefully stop dev (use -k to force-stop)
 deskbox-clone dev scratch     # instant CoW snapshot of any container (~0 B on Btrfs/XFS)
 deskbox-rm scratch            # delete a single container + all its host exports
 ```

@@ -47,6 +47,7 @@ REQUIRED_FILES=(
     "host/deskbox-sys-dbus-proxy.service"
     "host/deskbox-shutdown.service"
     "host/deskbox-run"
+    "host/deskbox-stop"
     "host/deskbox-clone"
     "host/deskbox-rm"
     "host/deskbox-run-helper"
@@ -185,6 +186,7 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
 
     # Install global host launchers, polkit rule, shutdown hook, and multi-user D-Bus proxy units
     install -Dm755 "$SCRIPT_DIR/host/deskbox-run" /usr/local/bin/deskbox-run
+    install -Dm755 "$SCRIPT_DIR/host/deskbox-stop" /usr/local/bin/deskbox-stop
     install -Dm755 "$SCRIPT_DIR/host/deskbox-clone" /usr/local/bin/deskbox-clone
     install -Dm755 "$SCRIPT_DIR/host/deskbox-rm" /usr/local/bin/deskbox-rm
     install -Dm755 "$SCRIPT_DIR/host/deskbox-run-helper" /usr/local/libexec/deskbox-run-helper

@@ -55,6 +55,7 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
     if [ -z "$(find /var/lib/lxc -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
         systemctl disable --now deskbox-shutdown.service >/dev/null 2>&1 || true
         rm -f /usr/local/bin/deskbox-run \
+              /usr/local/bin/deskbox-stop \
               /usr/local/bin/deskbox-clone \
               /usr/local/bin/deskbox-rm \
               /usr/local/libexec/deskbox-run-helper \

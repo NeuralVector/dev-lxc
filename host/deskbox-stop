@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+KILL=0
+usage() {
+    cat <<'EOF'
+Usage: deskbox-stop [-k|--kill] <container>
+
+Gracefully stop a running deskbox container (or force-stop it with -k).
+
+Options:
+  -k, --kill  Force-stop immediately instead of sending halt signal
+  -h, --help  Show this help
+EOF
+}
+
+POSITIONAL=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -k|--kill) KILL=1 ;;
+        -h|--help) usage; exit 0 ;;
+        -*)        echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+        *)         POSITIONAL+=("$1") ;;
+    esac
+    shift
+done
+
+if [ "${#POSITIONAL[@]}" -ne 1 ]; then
+    usage >&2
+    exit 1
+fi
+
+CONTAINER="${POSITIONAL[0]}"
+if ! [[ "$CONTAINER" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "Error: invalid container name '$CONTAINER'." >&2
+    exit 1
+fi
+
+if [ "$(id -u)" -eq 0 ]; then
+    ELEVATE=()
+elif [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
+    ELEVATE=(sudo)
+elif command -v pkexec >/dev/null 2>&1; then
+    ELEVATE=(pkexec)
+elif command -v sudo >/dev/null 2>&1; then
+    ELEVATE=(sudo)
+else
+    echo "Error: neither sudo nor pkexec found." >&2; exit 1
+fi
+
+"${ELEVATE[@]}" bash -euo pipefail -c '
+    CONTAINER="$1"
+    KILL="$2"
+
+    if [ ! -d "/var/lib/lxc/$CONTAINER" ] && ! lxc-info -n "$CONTAINER" >/dev/null 2>&1; then
+        echo "Error: container '\''$CONTAINER'\'' not found." >&2
+        exit 1
+    fi
+
+    if lxc-info -n "$CONTAINER" -s 2>/dev/null | grep -q "STOPPED"; then
+        echo "Container '\''$CONTAINER'\'' is already stopped."
+        exit 0
+    fi
+
+    if [ "$KILL" -eq 1 ]; then
+        lxc-stop -n "$CONTAINER" -k
+        echo "Force-stopped container '\''$CONTAINER'\''."
+    else
+        lxc-stop -n "$CONTAINER"
+        echo "Stopped container '\''$CONTAINER'\''."
+    fi
+' _ "$CONTAINER" "$KILL"
