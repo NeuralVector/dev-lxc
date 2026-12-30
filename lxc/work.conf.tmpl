@@ -8,6 +8,7 @@ lxc.namespace.keep = user net ipc
 lxc.apparmor.profile = unconfined
 lxc.selinux.context = unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
 lxc.cgroup2.devices.allow = a
+lxc.cap.drop =
 lxc.cap.drop = mac_admin
 
 # Private container /dev (keeps TTYs, lxc-console, and host /dev/ptmx safe) + mount/dev hooks
