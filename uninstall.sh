@@ -53,15 +53,18 @@ echo "1/2 Deleting container '$CONTAINER' (${ELEVATE[0]})..."
         rm -rf "/var/lib/lxc/$CONTAINER"
     fi
     if [ -z "$(find /var/lib/lxc -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
+        systemctl disable --now deskbox-shutdown.service >/dev/null 2>&1 || true
         rm -f /usr/local/bin/deskbox-run \
               /usr/local/bin/deskbox-clone \
               /usr/local/bin/deskbox-rm \
               /usr/local/libexec/deskbox-run-helper \
               /etc/polkit-1/rules.d/50-deskbox-run.rules \
+              /etc/systemd/system/deskbox-shutdown.service \
               /etc/systemd/user/deskbox-dbus-proxy.service \
               /etc/systemd/user/deskbox-sys-dbus-proxy.service \
               /etc/systemd/user/graphical-session.target.wants/deskbox-dbus-proxy.service \
               /etc/systemd/user/graphical-session.target.wants/deskbox-sys-dbus-proxy.service
+        systemctl daemon-reload >/dev/null 2>&1 || true
     fi
 ' _ "$CONTAINER"
 

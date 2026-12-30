@@ -44,6 +44,7 @@ REQUIRED_FILES=(
     "lxc/autodev-hook.sh"
     "host/deskbox-dbus-proxy.service"
     "host/deskbox-sys-dbus-proxy.service"
+    "host/deskbox-shutdown.service"
     "host/deskbox-run"
     "host/deskbox-clone"
     "host/deskbox-rm"
@@ -181,12 +182,15 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
     tar --numeric-owner --no-xattrs -xpf "$ROOTFS_TAR" -C "$ROOTFS"
     command -v chcon >/dev/null 2>&1 && chcon -R -h -t usr_t "$ROOTFS" >/dev/null 2>&1 || true
 
-    # Install global host launchers, polkit rule, and multi-user D-Bus proxy units
+    # Install global host launchers, polkit rule, shutdown hook, and multi-user D-Bus proxy units
     install -Dm755 "$SCRIPT_DIR/host/deskbox-run" /usr/local/bin/deskbox-run
     install -Dm755 "$SCRIPT_DIR/host/deskbox-clone" /usr/local/bin/deskbox-clone
     install -Dm755 "$SCRIPT_DIR/host/deskbox-rm" /usr/local/bin/deskbox-rm
     install -Dm755 "$SCRIPT_DIR/host/deskbox-run-helper" /usr/local/libexec/deskbox-run-helper
     install -Dm644 "$SCRIPT_DIR/host/polkit/50-deskbox-run.rules" /etc/polkit-1/rules.d/50-deskbox-run.rules
+    install -Dm644 "$SCRIPT_DIR/host/deskbox-shutdown.service" /etc/systemd/system/deskbox-shutdown.service
+    systemctl daemon-reload
+    systemctl enable --now deskbox-shutdown.service >/dev/null 2>&1 || true
     install -Dm644 "$SCRIPT_DIR/host/deskbox-dbus-proxy.service" /etc/systemd/user/deskbox-dbus-proxy.service
     install -Dm644 "$SCRIPT_DIR/host/deskbox-sys-dbus-proxy.service" /etc/systemd/user/deskbox-sys-dbus-proxy.service
     mkdir -p /etc/systemd/user/graphical-session.target.wants

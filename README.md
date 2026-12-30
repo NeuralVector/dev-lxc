@@ -16,6 +16,7 @@ Rootful, systemd-backed Fedora workstation container built on raw LXC for Fedora
 ├── host/
 │   ├── deskbox-dbus-proxy.service                  # Host session bus xdg-dbus-proxy (%t/deskbox-bus)
 │   ├── deskbox-sys-dbus-proxy.service              # Filtered host system bus proxy (%t/deskbox-sys-bus)
+│   ├── deskbox-shutdown.service                    # Gracefully stops running LXC containers on host shutdown
 │   ├── deskbox-run                                 # Host launcher (starts container, waits, attaches)
 │   ├── deskbox-clone                               # CoW snapshot/clone any container (Btrfs snapshot / reflink)
 │   ├── deskbox-rm                                  # Remove a single container and all of its host exports

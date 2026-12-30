@@ -1,0 +1,12 @@
+[Unit]
+Description=Gracefully stop running deskbox LXC containers on host shutdown
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/bin/sh -c 'pids=""; for c in $(/usr/bin/lxc-ls --running 2>/dev/null); do /usr/bin/lxc-stop -n "$c" & pids="$pids $!"; done; for p in $pids; do wait "$p" || true; done'
+
+[Install]
+WantedBy=multi-user.target

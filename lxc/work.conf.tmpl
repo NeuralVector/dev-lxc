@@ -1,6 +1,7 @@
 # Truly rootful, private PID (own systemd), shared host user/net/ipc
 lxc.idmap =
 lxc.start.auto = 1
+lxc.signal.halt = SIGRTMIN+3
 lxc.namespace.keep = user net ipc
 
 # Full privileges & device access
