@@ -41,6 +41,7 @@ REQUIRED_FILES=(
     "Containerfile"
     "lxc/config.tmpl"
     "lxc/work.conf.tmpl"
+    "lxc/mount-hook.sh"
     "lxc/autodev-hook.sh"
     "host/deskbox-dbus-proxy.service"
     "host/deskbox-sys-dbus-proxy.service"
@@ -199,6 +200,7 @@ echo "3/3 Elevating once (${ELEVATE[0]}) to install host units and create '$CONT
 
     install -Dm644 "$TMP_BASE_CONF" "$LXC_DIR/config"
     install -Dm644 "$TMP_WORK_CONF" "$LXC_DIR/work.conf"
+    install -Dm755 "$SCRIPT_DIR/lxc/mount-hook.sh" "$LXC_DIR/mount-hook.sh"
     install -Dm755 "$SCRIPT_DIR/lxc/autodev-hook.sh" "$LXC_DIR/autodev-hook.sh"
 
     # Reset machine-id and hostname for fresh container identity

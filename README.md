@@ -25,7 +25,8 @@ Rootful, systemd-backed Fedora workstation container built on raw LXC for Fedora
 │       └── 50-deskbox-run.rules                    # Polkit rule allowing active local users to invoke deskbox-run-helper
 ├── lxc/
 │   ├── config.tmpl                                 # Base LXC config template
-│   ├── work.conf.tmpl                              # Privileges, namespaces, /sys, /run/host, autodev hook
+│   ├── work.conf.tmpl                              # Privileges, namespaces, /sys, /run/host, hooks
+│   ├── mount-hook.sh                               # Detaches inherited selinuxfs mounts under /run/host
 │   └── autodev-hook.sh                             # Bind-mounts host /dev/* safely into private /dev
 └── container/
     ├── bin/

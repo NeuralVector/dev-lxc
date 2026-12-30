@@ -131,6 +131,10 @@ fi
         chmod 644 "$DEST_DIR/work.conf"
     fi
 
+    if [ -f "$SRC_DIR/mount-hook.sh" ]; then
+        install -Dm755 "$SRC_DIR/mount-hook.sh" "$DEST_DIR/mount-hook.sh"
+    fi
+
     if [ -f "$SRC_DIR/autodev-hook.sh" ]; then
         install -Dm755 "$SRC_DIR/autodev-hook.sh" "$DEST_DIR/autodev-hook.sh"
     fi
