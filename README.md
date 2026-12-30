@@ -1,112 +1,74 @@
 # deskbox
 
-Rootful, systemd-backed Fedora workstation container built on raw LXC for Fedora Atomic hosts (no `lxg`, no Incus/LXD daemon, isolated container `$HOME`).
+`deskbox` is an alternative to Toolbx and Distrobox for immutable Linux desktops, built for Fedora Atomic.
 
-## Repository Layout
+### Why deskbox?
 
-```text
-.
-├── Containerfile                                   # Fedora base + core/standard/base-graphical/fonts/multimedia + Wayland toolkits
-├── install.sh                                      # Builds/exports rootfs, provisions host + container
-├── uninstall.sh                                    # Removes container, host services, exported apps, and local images
-├── dbus-router/
-│   └── dbus-router.cpp                             # Zero-dependency C++17 dual-bus D-Bus router (deskbox-dbus-router)
-├── display-proxy/
-│   └── display-proxy.cpp                           # Fail-open C++17 Wayland & X11 title-tagging proxy (deskbox-display-proxy)
-├── host/
-│   ├── deskbox-dbus-proxy.service                  # Host session bus xdg-dbus-proxy (%t/deskbox-bus)
-│   ├── deskbox-sys-dbus-proxy.service              # Filtered host system bus proxy (%t/deskbox-sys-bus)
-│   ├── deskbox-shutdown.service                    # Gracefully stops running LXC containers on host shutdown
-│   ├── deskbox-run                                 # Host launcher (starts container, waits, attaches)
-│   ├── deskbox-stop                                # Gracefully stop (or -k force-stop) a container
-│   ├── deskbox-clone                               # CoW snapshot/clone any container (Btrfs snapshot / reflink)
-│   ├── deskbox-rm                                  # Remove a single container and all of its host exports
-│   ├── deskbox-run-helper                          # Scoped root helper for passwordless multi-user entry
-│   └── polkit/
-│       └── 50-deskbox-run.rules                    # Polkit rule allowing active local users to invoke deskbox-run-helper
-├── lxc/
-│   ├── config.tmpl                                 # Base LXC config template
-│   ├── work.conf.tmpl                              # Privileges, namespaces, /sys, /run/host, hooks
-│   ├── mount-hook.sh                               # Detaches inherited selinuxfs mounts under /run/host
-│   └── autodev-hook.sh                             # Bind-mounts host /dev/* safely into private /dev
-└── container/
-    ├── bin/
-    │   ├── host-exec                               # flatpak-spawn --host -- wrapper
-    │   ├── deskbox-export                          # Export container .desktop apps & CLI binaries to host
-    │   └── xdg-open                                # Host-first URI dispatcher with container fallback
-    ├── bash-completion/
-    │   ├── host-exec                               # Dynamic host bash-completion 2.x script
-    │   └── deskbox-export                          # Bash completion for deskbox-export
-    ├── libexec/
-    │   ├── deskbox-enter                           # Root trampoline attaching into per-host-session logind scope
-    │   └── deskbox-session-anchor                  # Per-session logind anchor + lxqt-policykit-agent
-    ├── pam.d/
-    │   └── deskbox-session                         # PAM config for container logind sessions
-    ├── profile.d/
-    │   └── 99-deskbox-session.sh                   # Wayland, PipeWire, D-Bus routers, XDG autostart
-    ├── systemd/
-    │   ├── system/
-    │   │   ├── console-getty.service.d/
-    │   │   │   └── override.conf                   # Sets TTYPath=/dev/lxc/console (avoids sys:rw VT clash)
-    │   │   └── session-.scope.d/
-    │   │       └── 10-delegate.conf                # Cgroup v2 delegation for session scopes
-    │   └── user/
-    │       ├── deskbox-dbus-router.service         # Dual-bus session D-Bus router (%t/deskbox-router)
-    │       ├── deskbox-sys-dbus-router.service     # Dual-bus system D-Bus router (%t/deskbox-sys-router)
-    │       ├── deskbox-wayland-proxy.service       # Fail-open Wayland title-tagging proxy (%t/deskbox-wayland)
-    │       ├── deskbox-x11-proxy.service           # Fail-open X11/XWayland title-tagging proxy (/tmp/.X11-unix/X1xx)
-    │       └── deskbox-autostart.target            # Wrapper to start xdg-desktop-autostart.target
-    └── tmpfiles.d/
-        └── host-links.conf                         # Symlinks /run/udev, /run/media -> /run/host/run/*
-```
+Toolbx and Distrobox are built on OCI/Podman containers, which are meant for single applications rather than a full operating system. On an immutable host, you quickly run into their limits when you try to run real background services, `snapd`, `libvirt`/QEMU virtual machines, nested containers, or low-level hardware tools—often forcing you back to layering packages onto the host. They also tend to share your host home directory directly, cluttering host configs, and struggle with desktop integration like polkit prompts, file dialogs, and system services.
 
-## Usage
+`deskbox` uses raw LXC instead of Podman to run a real, `systemd`-backed Fedora workstation container with its own isolated home directory. You get a mutable system that behaves like a normal Fedora install—capable of running system daemons, VMs, and snaps—while still integrating cleanly with your host desktop for GUI apps, audio, notifications, tray icons, and links.
 
-### Install
-Run as your normal user (never `sudo ./install.sh`):
+## Installation
+
+You need `podman`, `lxc`, `xdg-dbus-proxy`, and a C++17 compiler installed on the host.
+
+Run the installer as your normal user (do not use `sudo`):
+
 ```bash
-./install.sh                  # defaults RELEASE to host /etc/os-release VERSION_ID
-./install.sh -r 45            # override Fedora release
+./install.sh            # uses the same Fedora version as your host
+./install.sh -r 45      # or pick a specific Fedora release
 ```
 
-### Enter, Clone & Clean Up
+You will be prompted for a container name (for example, `dev`). Once installed, use:
+
 ```bash
-deskbox-run dev               # interactive login shell (starts dev if stopped)
-deskbox-run dev <command...>  # run a single command inside dev
-deskbox-stop dev              # gracefully stop dev (use -k to force-stop)
-deskbox-clone dev scratch     # instant CoW snapshot of any container (~0 B on Btrfs/XFS)
-deskbox-rm scratch            # delete a single container + all its host exports
+deskbox-run dev         # open a shell (starts the container if stopped)
+deskbox-stop dev        # gracefully stop the container (-k to force-stop)
+deskbox-clone dev test  # create an instant copy-on-write clone
+deskbox-rm test         # remove a container and its exported apps
 ```
 
-### Host Integration Inside the Container
-- **Run commands on the host** (with full pipes, TTY, exit codes, and dynamic Tab completion):
-  ```bash
-  host-exec nmcli -t -f NAME,TYPE connection show | jq -R -s 'split("\n")[:-1]'
-  ```
-- **Export apps & binaries to the host (`deskbox-export`):**
-  ```bash
-  deskbox-export --app gemini-desktop        # export .desktop launcher + icons to host
-  deskbox-export --bin nvim                  # export CLI wrapper to host ~/.local/bin
-  deskbox-export --list                      # list exported apps & binaries
-  deskbox-export --app gemini-desktop -d     # remove exported app from host
-  ```
-  Exported `.desktop` files live under `~/.local/share/applications/deskbox/<container>/` and private icons under `~/.local/share/icons/deskbox/<container>/`.
-- **URI opening (`xdg-open`):** Non-`file://` URI schemes (`http://`, `https://`, `mailto:`, `magnet:`, custom OAuth schemes) open on the host first and fall back to the container if unhandled.
-  - Per-app override: `DESKBOX_LOCAL_XDG_OPEN=1 <app>`
-  - Persistent per-scheme override: add scheme names (one per line, e.g. `vscode`) to `~/.config/deskbox-local-schemes` or `/etc/deskbox-local-schemes`.
-- **Window title indicator (`[<container>]`):** Both Wayland (`xdg_toplevel.set_title`) and X11/XWayland (`WM_NAME` / `_NET_WM_NAME`) windows automatically append ` [<container>]` to their title via `deskbox-display-proxy`. If a proxy is unavailable or encounters unexpected protocol traffic, sessions and connections fail open to the direct host display socket. Set `DESKBOX_NO_TITLE_TAG=1` to bypass the proxy for a session.
-- **Direct host system D-Bus alias:** `host-dbus <cmd>`
+## Uninstallation
 
-### Uninstall
+Run as your normal user:
+
 ```bash
-./uninstall.sh                     # interactive container picker, removes local Podman images
-./uninstall.sh -n dev --keep-image # keep cached localhost/deskbox Podman image
+./uninstall.sh                      # pick a container interactively
+./uninstall.sh -n dev               # remove a specific container
+./uninstall.sh -n dev --keep-image  # keep the cached local rootfs image
 ```
+
+Removing a container deletes its filesystem and any apps, icons, or CLI wrappers exported from it. Host-side services, wrapper scripts, polkit rules, and local images are cleaned up automatically once no containers remain.
+
+## Features
+
+- **Full mutable Fedora system:** Runs its own `systemd` init and system services, supporting `podman`, `libvirt`/QEMU, `snapd`, and hardware utilities without layering them onto the host.
+- **Isolated home with host access:** Keeps a separate `/home` per container while exposing the host filesystem under `/run/host`.
+- **Desktop and audio integration:** GUI apps (Wayland and X11/XWayland), PipeWire audio, desktop notifications, keyring/secrets, system tray icons, media controls, and XDG autostart work with your host session.
+- **Window title tagging:** Container windows automatically append `[<container>]` to their title so you can tell them apart from host apps (disable per session with `DESKBOX_NO_TITLE_TAG=1`).
+- **Host app and CLI integration:**
+  - `deskbox-export` exports container GUI apps (`.desktop` entries + icons) and CLI binaries to your host launcher and `~/.local/bin`.
+  - `host-exec` runs commands on the host with full TTY, pipes, exit codes, and tab completion.
+  - `xdg-open` opens web links and non-file URIs on the host first and falls back to the container (override with `DESKBOX_LOCAL_XDG_OPEN=1` or `~/.config/deskbox-local-schemes`).
+- **Passwordless multi-user entry:** Any active local user can enter a container via `deskbox-run`; matching accounts are provisioned automatically on first login.
+- **Fast snapshots and clean shutdown:** Instant copy-on-write cloning on Btrfs/XFS via `deskbox-clone`, and automatic graceful container shutdown when the host powers off.
 
 ## Architecture
 
-- **Rootfs (`Containerfile` + `podman`):** Built from `registry.fedoraproject.org/fedora:${RELEASE}` with `tsflags=nodocs` stripped so man pages work, installing Fedora's `core`, `standard`, `base-graphical`, `fonts`, `multimedia`, and `printing` groups while excluding host-conflicting boot/network/firewall packages, plus `systemd`, `dbus-broker`, `polkit`, `lxqt-policykit`, `flatpak-spawn`, `bash-completion`, `xhost`, and `xdg-utils`. Exported via `podman export` and extracted into `/var/lib/lxc/<name>/rootfs`.
-- **Namespaces & `/run/host`:** Shares `user`, `net`, and `ipc` with the host (`lxc.namespace.keep = user net ipc`) while keeping a private PID namespace for container `systemd`. `/run` is pre-mounted as `tmpfs` by LXC with host `/` recursively bind-mounted directly at `/run/host` (preserved by container `systemd` without a separate `/host` directory, matching the host's `/run/host -> ../` symlink so working directories translate cleanly across `host-exec`).
-- **Dual-Bus Session D-Bus (`deskbox-dbus-router.service`):** C++17 router (`dbus-router.cpp`) with SASL `EXTERNAL` + `SCM_RIGHTS` FD passing and XDG portal request/session path rewriting. Listens on `/run/user/$UID/deskbox-router`, routing host portals, notifications, secrets, screensaver, StatusNotifierWatcher, `org.freedesktop.Flatpak.*`, and incoming host `MethodCall`s (MPRIS) to `/run/host/run/user/$UID/deskbox-bus` (`deskbox-dbus-proxy.service`) while keeping container FileChooser and all other session traffic local to `/run/user/$UID/bus`.
-- **Dual-Bus System D-Bus (`deskbox-sys-dbus-router.service`):** Second `deskbox-dbus-router` instance on `/run/user/$UID/deskbox-sys-router`, routing `org.freedesktop.NetworkManager.*`, `org.fedoraproject.FirewallD1.*`, `org.bluez.*`, `org.freedesktop.UPower.*`, and `org.freedesktop.UDisks2.*` through the host's filtered `deskbox-sys-dbus-proxy.service` (so host `polkitd` sees an active host graphical session), while keeping container `polkitd`, `systemd`, `libvirtd`, and `snapd` on `/run/dbus/system_bus_socket`.
-- **Fail-Open Display Title Proxy (`deskbox-wayland-proxy.service` & `deskbox-x11-proxy.service`):** Zero-dependency C++17 proxy (`display-proxy.cpp`) with `SCM_RIGHTS` FD forwarding (DMA-BUF/SHM/DRI3 stay zero-copy). Rewrites `xdg_toplevel.set_title` on Wayland (`%t/deskbox-wayland`) and `WM_NAME`/`_NET_WM_NAME` `ChangeProperty` requests on X11 (`/tmp/.X11-unix/X100..299`, with `xauth` cookie mirroring). Falls back to direct passthrough on protocol anomalies and to the raw host display sockets in `99-deskbox-session.sh` if a proxy service is down.
+### Rootfs and LXC configuration
+`install.sh` builds a Fedora image via `podman` from `Containerfile` (installing `core`, `standard`, `base-graphical`, `fonts`, `multimedia`, `printing`, and Wayland/X11 toolkits while stripping `tsflags=nodocs` and excluding host-conflicting boot, network, and kernel packages) and exports it into `/var/lib/lxc/<name>/rootfs` (as a Btrfs subvolume when `/var/lib/lxc` is on Btrfs).
+
+Containers share `user`, `net`, and `ipc` namespaces with the host and use a private PID namespace for `systemd`. Host `/usr/lib/modules` is bind-mounted read-only so modules always match the running host kernel. `work.conf` clears LXC's default `common.conf` capability drops and drops only `CAP_MAC_ADMIN` so container packages cannot overwrite the host's live SELinux policy. Two LXC hooks run at container start:
+- `lxc/mount-hook.sh` (`lxc.hook.mount`) detaches any `selinuxfs` mounts inherited under `/run/host` before `pivot_root`, ensuring both `libselinux` and Go tools like `snapd` consistently see SELinux as disabled inside the container.
+- `lxc/autodev-hook.sh` (`lxc.hook.autodev`) bind-mounts host `/dev/*` into the container's private `/dev` while skipping TTYs, `ptmx`, `console`, and watchdog nodes.
+
+### Multi-user entry and logind sessions
+`deskbox-run` invokes `/usr/local/libexec/deskbox-run-helper` through `pkexec` (permitted for active local users via `50-deskbox-run.rules`). The helper reads the caller's UID from `PKEXEC_UID`, starts the container if stopped, creates the matching user account on first entry, and calls `deskbox-enter`, which attaches to a per-host-session `logind` scope anchored by `deskbox-session-anchor` (running `lxqt-policykit-agent`).
+
+### Dual-bus D-Bus routers
+Two host user units (`deskbox-dbus-proxy.service` and `deskbox-sys-dbus-proxy.service`) expose filtered sockets of the host session and system buses via `xdg-dbus-proxy`. Inside the container, two instances of `dbus-router/dbus-router.cpp` (`deskbox-dbus-router.service` and `deskbox-sys-dbus-router.service`) listen on `/run/user/$UID/deskbox-router` and `/run/user/$UID/deskbox-sys-router` with SASL `EXTERNAL` auth, `SCM_RIGHTS` FD passing, and XDG portal request/session path rewriting:
+- **Session bus:** Routes portals, notifications, secrets, screensaver, StatusNotifierWatcher, MPRIS, and `org.freedesktop.Flatpak.*` to the host while keeping FileChooser and other session traffic local.
+- **System bus:** Routes `NetworkManager`, `FirewallD1`, `BlueZ`, `UPower`, and `UDisks2` to the host while keeping container `systemd`, `polkitd`, `libvirtd`, and `snapd` local.
+
+### Display title proxy
+`display-proxy/display-proxy.cpp` runs as `deskbox-wayland-proxy.service` and `deskbox-x11-proxy.service`. It forwards Wayland and X11 traffic with `SCM_RIGHTS` FD passing (preserving zero-copy DMA-BUF/SHM/DRI3) and rewrites `xdg_toplevel.set_title`, `WM_NAME`, and `_NET_WM_NAME` to append `[<container>]`. If a proxy is unavailable or encounters unexpected protocol traffic, connections fall back directly to the raw host display sockets.
